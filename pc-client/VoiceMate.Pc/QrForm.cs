@@ -10,10 +10,25 @@ namespace VoiceMate.Pc;
 /// <summary>局域网地址探测（托盘 / 面板 / 二维码共用）。</summary>
 public static class NetInfo
 {
+    private static readonly string[] VirtualAliases =
+        ["vmware", "virtual", "vethernet", "hyper-v", "loopback", "pseudo", "isatap", "teredo", "tap"];
+
+    /// <summary>局域网地址：优先物理网卡。DNS 解析会把 VMware/Hyper-V 虚拟网卡排在前面，
+    /// 手机在 Wi-Fi 上连不上虚拟网段，必须跳过。</summary>
     public static string LanIp()
     {
         try
         {
+            foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+                var alias = ni.Name.ToLowerInvariant();
+                if (VirtualAliases.Any(v => alias.Contains(v))) continue;
+                foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+                    if (ua.Address.AddressFamily == AddressFamily.InterNetwork
+                        && !ua.Address.ToString().StartsWith("169.254"))
+                        return ua.Address.ToString();
+            }
             foreach (var a in Dns.GetHostAddresses(Dns.GetHostName()))
                 if (a.AddressFamily == AddressFamily.InterNetwork && !a.ToString().StartsWith("169.254"))
                     return a.ToString();
