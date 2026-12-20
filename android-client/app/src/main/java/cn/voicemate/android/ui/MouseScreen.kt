@@ -3,6 +3,8 @@ package cn.voicemate.android.ui
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,8 +73,15 @@ fun MouseScreen(model: AppModel, modifier: Modifier = Modifier) {
     val density = LocalDensity.current
     var sensitivity by remember { mutableFloatStateOf(model.prefs.getFloat("sens", 0.5f)) }
     var text by remember { mutableStateOf("") }
+    var flash by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
-    Column(modifier.fillMaxSize().padding(start = 14.dp, top = 20.dp, end = 14.dp, bottom = 10.dp)) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 14.dp, top = 20.dp, end = 14.dp, bottom = 10.dp),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "● 已连接 · 鼠标控制",
@@ -128,8 +138,13 @@ fun MouseScreen(model: AppModel, modifier: Modifier = Modifier) {
                 .width(190.dp)
                 .height(218.dp)
                 .align(Alignment.CenterHorizontally)
-                .background(Color(0xFFF1F5F9), padShape)
-                .border(2.dp, Color(0xFFCBD5E1), padShape)
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(Color(0xFFF8FAFC), Color(0xFFE8EDF3)),
+                    ),
+                    padShape,
+                )
+                .border(1.5.dp, Color(0xFFCBD5E1), padShape)
                 .pointerInput(Unit) {
                     // coroutineScope 提供 CoroutineScope receiver：双击待决左键 / 长按看门狗用 launch 起协程
                     coroutineScope {
@@ -292,10 +307,6 @@ fun MouseScreen(model: AppModel, modifier: Modifier = Modifier) {
                     modifier = Modifier.weight(1f),
                 ) { Text(label, fontSize = 13.sp) }
             }
-            OutlinedButton(
-                onClick = { model.client.clearInput() },
-                modifier = Modifier.weight(1f),
-            ) { Text("清空", fontSize = 13.sp) }
         }
 
         Spacer(Modifier.height(4.dp))
@@ -312,27 +323,40 @@ fun MouseScreen(model: AppModel, modifier: Modifier = Modifier) {
             Text("${(sensitivity * 100).roundToInt()}%", fontSize = 12.sp, color = Color(0xFF64748B))
         }
 
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(10.dp))
 
-        // 语音转文本 + 发送
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                placeholder = { Text("🎤 语音转文字…", fontSize = 12.sp) },
-                singleLine = true,
+        // 语音输入：输入框在上、清空/发送在下一行（与程序控制页一致）
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            placeholder = { Text("🎤 语音转文字… 点按后说话", fontSize = 12.sp) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(
+                onClick = { model.client.clearInput() },
                 modifier = Modifier.weight(1f),
-            )
-            Button(onClick = {
-                val v = text.trim()
-                if (v.isNotEmpty()) {
-                    model.client.sendText(v)
-                    text = ""
-                }
-            }) { Text("发送", fontSize = 13.sp) }
+            ) { Text("清空", fontSize = 13.sp) }
+            Button(
+                onClick = {
+                    val v = text.trim()
+                    if (v.isNotEmpty()) {
+                        model.client.sendText(v)
+                        text = ""
+                        flash = true
+                        scope.launch { delay(1200); flash = false }
+                    } else {
+                        // 输入框为空时：发送 = 按电脑的回车键
+                        model.client.sendKey("enter")
+                    }
+                },
+                modifier = Modifier.weight(1.5f),
+            ) { Text(if (flash) "✓ 已发送" else if (text.isBlank()) "Enter ↵" else "发 送", fontSize = 13.sp) }
         }
 
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(12.dp))
         GitHubFooter()
     }
 }

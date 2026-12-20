@@ -70,4 +70,16 @@ public static class WindowsManager
         catch { /* UIA 拿不到焦点也切换成功 */ }
         return true;
     }
+
+    /// <summary>最小化指定窗口。</summary>
+    public static bool Minimize(long hwnd)
+    {
+        var h = (IntPtr)hwnd;
+        if (h == IntPtr.Zero || !NativeInput.IsWindow(h)) return false;
+        InputInjector.Minimize(h);
+        return true;
+    }
+
+    /// <summary>当前前台窗口 hwnd（手机端"再按一次=最小化"与高亮判定用）。</summary>
+    public static long ForegroundHwnd() => NativeInput.GetForegroundWindow().ToInt64();
 }

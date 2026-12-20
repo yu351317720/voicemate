@@ -35,6 +35,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -52,6 +53,7 @@ import kotlinx.coroutines.launch
 fun ProgramScreen(model: AppModel, modifier: Modifier = Modifier) {
     val state by model.client.state.collectAsState()
     val wins by model.client.windows.collectAsState()
+    val fg by model.client.foregroundHwnd.collectAsState()
     val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf("") }
     var flash by remember { mutableStateOf(false) }
@@ -84,6 +86,8 @@ fun ProgramScreen(model: AppModel, modifier: Modifier = Modifier) {
 
         // ---- 电脑窗口列表 ----
         Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(3.dp).height(14.dp).background(Color(0xFF4F46E5), RoundedCornerShape(2.dp)))
+            Spacer(Modifier.width(8.dp))
             Text(
                 "电脑窗口" + if (wins.isNotEmpty()) " · ${wins.size}" else "",
                 fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF334155),
@@ -91,15 +95,21 @@ fun ProgramScreen(model: AppModel, modifier: Modifier = Modifier) {
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { model.client.listWindows() }) { Text("↻ 刷新", fontSize = 12.sp) }
         }
-        Spacer(Modifier.height(2.dp))
-        WindowList(wins) { model.client.activateWin(it) }
+        Spacer(Modifier.height(4.dp))
+        WindowList(wins, fg) { w ->
+            // 第一下 = 激活窗口并聚焦输入框；再按当前前台窗口 = 最小化
+            if (w.hwnd == fg) model.client.minimizeWin(w.hwnd) else model.client.activateWin(w.hwnd)
+            scope.launch { delay(500); model.client.listWindows() }
+        }
 
         Spacer(Modifier.height(18.dp))
 
         // ---- 语音文字输入 ----
-        Text(
-            "语音输入", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF334155),
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(3.dp).height(14.dp).background(Color(0xFF4F46E5), RoundedCornerShape(2.dp)))
+            Spacer(Modifier.width(8.dp))
+            Text("语音输入", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF334155))
+        }
         Spacer(Modifier.height(6.dp))
         OutlinedTextField(
             value = text,
@@ -117,15 +127,18 @@ fun ProgramScreen(model: AppModel, modifier: Modifier = Modifier) {
             Button(
                 onClick = {
                     val v = text.trim()
-                    if (v.isEmpty()) return@Button
-                    model.client.sendText(v)
-                    text = ""
-                    flash = true
-                    scope.launch { delay(1200); flash = false }
+                    if (v.isNotEmpty()) {
+                        model.client.sendText(v)
+                        text = ""
+                        flash = true
+                        scope.launch { delay(1200); flash = false }
+                    } else {
+                        // 输入框为空时：发送 = 按电脑的回车键
+                        model.client.sendKey("enter")
+                    }
                 },
                 modifier = Modifier.weight(1.5f),
-                enabled = !flash,
-            ) { Text(if (flash) "✓ 已发送" else "发 送") }
+            ) { Text(if (flash) "✓ 已发送" else if (text.isBlank()) "Enter ↵" else "发 送") }
         }
         Spacer(Modifier.height(8.dp))
         Text(
@@ -142,9 +155,9 @@ fun ProgramScreen(model: AppModel, modifier: Modifier = Modifier) {
     }
 }
 
-/** 窗口列表：卡片条目（彩色首字母头像 + 标题 + 进程名），点选切换；空时显示引导。 */
+/** 窗口列表：卡片条目（彩色首字母头像 + 标题 + 进程名），点选切换/再按最小化；空时显示引导。 */
 @Composable
-private fun WindowList(wins: List<WinItem>, onPick: (Long) -> Unit) {
+private fun WindowList(wins: List<WinItem>, fg: Long, onPick: (WinItem) -> Unit) {
     if (wins.isEmpty()) {
         Box(
             modifier = Modifier
@@ -155,7 +168,7 @@ private fun WindowList(wins: List<WinItem>, onPick: (Long) -> Unit) {
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                "点右上「↻ 刷新」列出电脑打开的窗口\n点窗口即可切换过去并聚焦它的输入框",
+                "点右上「↻ 刷新」列出电脑打开的窗口\n点窗口 = 切换并聚焦输入框；再按一次 = 最小化",
                 fontSize = 11.sp, color = Color(0xFF94A3B8),
                 textAlign = TextAlign.Center, lineHeight = 17.sp,
             )
@@ -166,7 +179,7 @@ private fun WindowList(wins: List<WinItem>, onPick: (Long) -> Unit) {
         modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items(wins) { w -> WindowCard(w, onPick) }
+        items(wins) { w -> WindowCard(w, w.hwnd == fg, onPick) }
     }
 }
 
@@ -176,7 +189,7 @@ private val AvatarPalette = listOf(
 )
 
 @Composable
-private fun WindowCard(w: WinItem, onPick: (Long) -> Unit) {
+private fun WindowCard(w: WinItem, active: Boolean, onPick: (WinItem) -> Unit) {
     val hue = AvatarPalette[
         ((w.proc.hashCode() % AvatarPalette.size) + AvatarPalette.size) % AvatarPalette.size
     ]
@@ -184,9 +197,14 @@ private fun WindowCard(w: WinItem, onPick: (Long) -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color.White, RoundedCornerShape(12.dp))
-            .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(12.dp))
-            .clickable { onPick(w.hwnd) }
+            .shadow(2.dp, RoundedCornerShape(12.dp))
+            .background(if (active) Color(0xFFF0FDF4) else Color.White, RoundedCornerShape(12.dp))
+            .border(
+                if (active) 1.5.dp else 1.dp,
+                if (active) Color(0xFF86EFAC) else Color(0xFFE2E8F0),
+                RoundedCornerShape(12.dp),
+            )
+            .clickable { onPick(w) }
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -205,12 +223,24 @@ private fun WindowCard(w: WinItem, onPick: (Long) -> Unit) {
                 fontSize = 13.sp, color = Color(0xFF1E293B), fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                w.proc.ifBlank { "窗口" },
-                fontSize = 10.sp, color = Color(0xFF94A3B8),
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    w.proc.ifBlank { "窗口" },
+                    fontSize = 10.sp, color = Color(0xFF94A3B8),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                if (active) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "当前",
+                        fontSize = 9.sp, color = Color(0xFF059669),
+                        modifier = Modifier
+                            .background(Color(0xFFD1FAE5), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                }
+            }
         }
-        Text("›", fontSize = 20.sp, color = Color(0xFFCBD5E1))
+        Text(if (active) "—" else "›", fontSize = if (active) 16.sp else 20.sp, color = Color(0xFFCBD5E1))
     }
 }

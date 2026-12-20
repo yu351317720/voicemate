@@ -143,7 +143,7 @@ public class DeviceSession
                 case "key":
                 {
                     var key = root.TryGetProperty("key", out var k) ? k.GetString() : null;
-                    if (key != null) InputInjector.PressKey(key, null);
+                    if (key != null) { Log.Write($"key {key}"); InputInjector.PressKey(key, null); }
                     break;
                 }
                 case "combo":
@@ -208,7 +208,20 @@ public class DeviceSession
                     var list = WindowsManager.List();
                     Log.Write($"list_windows -> {list.Count}: " +
                               string.Join(" | ", list.Take(4).Select(w => w.Title)));
-                    SendJson(new { t = "windows", items = list.Select(w => new { hwnd = w.Hwnd, title = w.Title, proc = w.Process }) });
+                    SendJson(new
+                    {
+                        t = "windows",
+                        fg = WindowsManager.ForegroundHwnd(),
+                        items = list.Select(w => new { hwnd = w.Hwnd, title = w.Title, proc = w.Process }),
+                    });
+                    break;
+                }
+                case "minimize_win":
+                {
+                    var hwnd = GetDouble(root, "hwnd", 0);
+                    var ok = WindowsManager.Minimize((long)hwnd);
+                    Log.Write($"minimize_win hwnd={hwnd} ok={ok}");
+                    SendJson(new { t = ok ? "minimized" : "activate_fail", hwnd });
                     break;
                 }
                 case "activate_win":

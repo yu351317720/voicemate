@@ -47,8 +47,11 @@ class VoiceMateClient(private val context: Context) {
     /** 电脑端回推的真实光标：[x, y, screenW, screenH]，供镜像显示。 */
     val cursor = MutableStateFlow<IntArray?>(null)
 
-    /** 电脑端活动窗口列表（语音页"电脑窗口"区块展示与点选切换）。 */
+    /** 电脑端活动窗口列表（程序控制页窗口卡片展示与点选切换）。 */
     val windows = MutableStateFlow<List<WinItem>>(emptyList())
+
+    /** 电脑端当前前台窗口 hwnd：点选高亮 + "再按一次=最小化"判定。 */
+    val foregroundHwnd = MutableStateFlow(0L)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var lastUrl: String = ""
@@ -128,6 +131,7 @@ class VoiceMateClient(private val context: Context) {
                             list.add(WinItem(o.optLong("hwnd"), o.optString("title"), o.optString("proc")))
                         }
                         windows.value = list
+                        foregroundHwnd.value = obj.optLong("fg", 0)
                     }
                     "pong" -> Unit
                 }
@@ -172,6 +176,12 @@ class VoiceMateClient(private val context: Context) {
 
     /** 切换前台到指定窗口并聚焦其输入框。 */
     fun activateWin(hwnd: Long) = send(Protocol.activateWin(hwnd))
+
+    /** 最小化指定窗口（程序控制页再按一次当前窗口）。 */
+    fun minimizeWin(hwnd: Long) = send(Protocol.minimizeWin(hwnd))
+
+    /** 功能键（发送键空输入 = 回车）。 */
+    fun sendKey(k: String) = send(Protocol.key(k))
 
     fun sendMouseAbs(fx: Float, fy: Float) = send(Protocol.mouseAbs(fx.toDouble(), fy.toDouble()))
 

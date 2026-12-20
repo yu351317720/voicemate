@@ -131,6 +131,9 @@ public static class InputInjector
 
     // ---- 鼠标 ----
 
+    /// <summary>最小化窗口。</summary>
+    public static void Minimize(IntPtr hWnd) => NativeInput.ShowWindow(hWnd, NativeInput.SW_MINIMIZE);
+
     public static void MoveRelative(int dx, int dy)
     {
         dx = Math.Clamp(dx, -200, 200);
