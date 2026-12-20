@@ -43,20 +43,24 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.voicemate.android.AppModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/** 快速双击判定窗口（ms）：第一下抬起后此时限内再来一下 = 双击。 */
+private const val DOUBLE_TAP_MS = 260L
+
 /**
  * 鼠标控制页：
  * - 顶部"电脑屏幕"镜像：显示电脑端回推的真实光标位置；
- * - 鼠标形触控区手势：
- *   单指滑动 = 移动电脑光标（全范围映射）；
- *   单指点按 = 左键；双指点按 = 右键；双指滑动 = 滚轮；
- *   长按不动（约 0.36s，有震动提示）再滑动 = 按住左键拖拽 / 选中；
- * - 左/右/中键 + 清空按钮、灵敏度；
+ * - 鼠标形触控区手势（相对移动模型：按下不跳光标，滑动从当前光标继续）：
+ *   单指滑动 = 相对移动电脑光标；
+ *   单指点按 = 左键；快速双击 = 右键；双指点按 = 右键；双指滑动 = 滚轮；
+ *   点按后第二下按住不放约 1s（震动提示）再滑动 = 按住左键拖拽 / 选中；
+ * - 左/右/中键 + 清空按钮、灵敏度（缩放相对移动速度）；
  * - 底部语音转文本输入 + 发送。
  */
 @Composable
@@ -127,28 +131,42 @@ fun MouseScreen(model: AppModel, modifier: Modifier = Modifier) {
                 .background(Color(0xFFF1F5F9), padShape)
                 .border(2.dp, Color(0xFFCBD5E1), padShape)
                 .pointerInput(Unit) {
-                    // coroutineScope 提供 CoroutineScope 接收者：长按看门狗用 launch 起协程
+                    // coroutineScope 提供 CoroutineScope receiver：双击待决左键 / 长按看门狗用 launch 起协程
                     coroutineScope {
                     val slop = with(density) { 14.dp.toPx() }
+                    // 双击判定状态（跨手势存活）：第一下抬起后 260ms 内再来一下 = 快速双击
+                    var lastTapUpAt = 0L
+                    var pendingLeft: Job? = null
+
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         down.consume()
+                        // 本次手势的相对移动增益：屏幕(宽/高)/触控区(宽/高) × 灵敏度
+                        // （按下时读取，滑动不改基准；两轴分别换算，避免纵向过灵敏）
+                        val sens = model.prefs.getFloat("sens", 0.5f)
+                        val cur = model.client.cursor.value
+                        val scaleX = if (cur != null && cur[2] > 0)
+                            (cur[2].toFloat() / size.width) * (0.5f + sens) else 4f
+                        val scaleY = if (cur != null && cur[3] > 0)
+                            (cur[3].toFloat() / size.height) * (0.5f + sens) else 4f
                         var maxPointers = 1
                         var moved = 0f          // 本次手势累计移动距离
                         var dragging = false    // 左键已按下（拖拽中）
-                        var longPressed = false // 长按就绪
+                        var longPressed = false // 按住满 1s → 拖拽就绪
                         var scrollAccum = 0f
+                        var moveAccumX = 0f
+                        var moveAccumY = 0f
 
-                        // 看门狗：手指静止约 0.36s → 长按就绪 + 震动提示。
-                        // 移动中不触发；停住再长按同样可以重新就绪。
+                        // 看门狗：手指按住不动满 1s → 拖拽就绪 + 震动提示。
+                        // 移动中不触发；双击的第二下按住不放同样计入。
                         val longPressJob = launch {
                             var lastMoved = moved
                             var stillTicks = 0
                             while (true) {
-                                delay(120)
+                                delay(100)
                                 if (moved == lastMoved) stillTicks++ else stillTicks = 0
                                 lastMoved = moved
-                                if (stillTicks >= 3 && !longPressed) {
+                                if (stillTicks >= 10 && !longPressed) {
                                     longPressed = true
                                     view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                                 }
@@ -162,23 +180,45 @@ fun MouseScreen(model: AppModel, modifier: Modifier = Modifier) {
                                 maxPointers = maxOf(maxPointers, pointers)
 
                                 if (pointers == 0) {
-                                    // 全部抬起：没怎么动且非长按 → 点按
-                                    // 单指 = 左键，双指 = 右键
+                                    // 全部抬起：没怎么动且非长按 → 点按族
                                     if (!dragging && moved <= slop && !longPressed) {
-                                        val btn = if (maxPointers >= 2) "right" else "left"
-                                        android.util.Log.d("VMGesture", "tap -> $btn")
-                                        model.client.click(btn)
+                                        val now = System.currentTimeMillis()
+                                        when {
+                                            maxPointers >= 2 -> {
+                            // 双指点按 = 右键
+                            pendingLeft?.cancel(); lastTapUpAt = 0L
+                            android.util.Log.d("VMGesture", "twofinger -> right")
+                            model.client.click("right")
+                                            }
+                                            now - lastTapUpAt < DOUBLE_TAP_MS &&
+                                                pendingLeft?.isActive == true -> {
+                            // 快速双击 = 右键：取消第一下挂起的左键
+                            pendingLeft?.cancel(); lastTapUpAt = 0L
+                            android.util.Log.d("VMGesture", "doubletap -> right")
+                            model.client.click("right")
+                                            }
+                                            else -> {
+                            lastTapUpAt = now
+                            pendingLeft = launch {
+                                delay(DOUBLE_TAP_MS)
+                                android.util.Log.d("VMGesture", "tap -> left")
+                                model.client.click("left")
+                            }
+                                            }
+                                        }
                                     }
                                     break
                                 }
 
                                 // 累计本帧位移
+                                var dxSum = 0f
                                 var dySum = 0f
                                 var n = 0
                                 for (c in event.changes) {
                                     if (c.position != c.previousPosition) {
                                         val d = c.position - c.previousPosition
                                         moved += abs(d.x) + abs(d.y)
+                                        dxSum += d.x
                                         dySum += d.y
                                         n++
                                         c.consume()
@@ -186,16 +226,22 @@ fun MouseScreen(model: AppModel, modifier: Modifier = Modifier) {
                                 }
 
                                 if (pointers == 1 && moved > slop) {
-                                    // 单指滑动：全范围映射电脑光标；
-                                    // 长按就绪后再滑 → 先移光标再按下左键，进入拖拽
-                                    val p = active.first().position
-                                    val fx = (p.x / size.width).coerceIn(0f, 1f)
-                                    val fy = (p.y / size.height).coerceIn(0f, 1f)
-                                    model.client.sendMouseAbs(fx, fy)
+                                    // 单指滑动：相对移动 —— 从电脑当前光标继续，
+                                    // 按下时不跳映射位置（不再"每次从中间开始"）
                                     if (longPressed && !dragging) {
                                         model.client.clickAction("left", "down")
                                         dragging = true
                                         android.util.Log.d("VMGesture", "drag start (left down)")
+                                    }
+                                    moveAccumX += dxSum * scaleX
+                                    moveAccumY += dySum * scaleY
+                                    if (abs(moveAccumX) >= 8f || abs(moveAccumY) >= 8f) {
+                                        model.client.sendMouseRel(
+                                            moveAccumX.roundToInt().coerceIn(-200, 200),
+                                            moveAccumY.roundToInt().coerceIn(-200, 200),
+                                        )
+                                        moveAccumX = 0f
+                                        moveAccumY = 0f
                                     }
                                 } else if (pointers >= 2 && moved > slop) {
                                     // 双指滑动：滚轮（自然方向，与手指移动同号）
@@ -229,10 +275,10 @@ fun MouseScreen(model: AppModel, modifier: Modifier = Modifier) {
                         .background(Color(0xFF94A3B8), RoundedCornerShape(4.dp)),
                 )
                 Text(
-                    "滑动 = 移动 · 点按 = 左键\n双指 = 右键 / 滚动\n长按不动再滑 = 拖拽选中",
-                    fontSize = 10.5.sp, color = Color(0xFF64748B),
-                    lineHeight = 16.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier = Modifier.padding(bottom = 20.dp),
+                    "滑动 = 移动光标\n点按 = 左键 · 快速双击 = 右键\n第二下按住 1 秒再滑 = 拖拽\n双指滑动 = 滚动",
+                    fontSize = 10.sp, color = Color(0xFF64748B),
+                    lineHeight = 15.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.padding(bottom = 16.dp),
                 )
             }
         }
