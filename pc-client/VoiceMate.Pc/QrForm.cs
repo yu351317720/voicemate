@@ -66,7 +66,7 @@ public class QrForm : Form
     }
 
     /// <summary>ZXing PixelData 编码 + LockBits 拷贝成 Bitmap（含 2 模块静区）。</summary>
-    private static Bitmap RenderQr(string content, int size)
+    public static Bitmap RenderQr(string content, int size)
     {
         var writer = new BarcodeWriterPixelData
         {
