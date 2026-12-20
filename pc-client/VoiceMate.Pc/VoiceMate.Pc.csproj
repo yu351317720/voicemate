@@ -14,6 +14,14 @@
 
   <ItemGroup>
     <PackageReference Include="ZXing.Net" Version="0.16.10" />
+    <!-- UIA 客户端：激活窗口后聚焦第一个可编辑控件（WindowsManager）。
+         SDK 不隐式引用这两个程序集，需 HintPath 指到 WindowsDesktop ref pack。 -->
+    <Reference Include="UIAutomationClient">
+      <HintPath>C:\Program Files\dotnet\packs\Microsoft.WindowsDesktop.App.Ref\8.0.34\ref\net8.0\UIAutomationClient.dll</HintPath>
+    </Reference>
+    <Reference Include="UIAutomationTypes">
+      <HintPath>C:\Program Files\dotnet\packs\Microsoft.WindowsDesktop.App.Ref\8.0.34\ref\net8.0\UIAutomationTypes.dll</HintPath>
+    </Reference>
   </ItemGroup>
 
 </Project>
