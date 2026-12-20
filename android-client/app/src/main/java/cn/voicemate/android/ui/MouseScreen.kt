@@ -56,7 +56,8 @@ fun MouseScreen(model: AppModel) {
     var sensitivity by remember { mutableFloatStateOf(model.prefs.getFloat("sens", 0.5f)) }
     var text by remember { mutableStateOf("") }
 
-    Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
+    // 顶部留更多空隙：状态条与按钮不贴顶，整体下移
+    Column(modifier = Modifier.fillMaxSize().padding(start = 14.dp, top = 30.dp, end = 14.dp, bottom = 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "● 已连接 · 鼠标模式",
@@ -66,7 +67,7 @@ fun MouseScreen(model: AppModel) {
                     .padding(horizontal = 10.dp, vertical = 5.dp),
             )
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = { model.mouseMode = false }) { Text("退出", fontSize = 12.sp) }
+            TextButton(onClick = { model.mouseMode = false }) { Text("语音页", fontSize = 12.sp) }
         }
 
         Spacer(Modifier.height(8.dp))
