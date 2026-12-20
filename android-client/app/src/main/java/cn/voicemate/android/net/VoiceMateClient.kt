@@ -1,14 +1,22 @@
 package cn.voicemate.android.net
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.util.concurrent.TimeUnit
+
+/** 电脑端活动窗口列表项。 */
+data class WinItem(val hwnd: Long, val title: String, val proc: String)
 
 sealed class ConnState {
     data object Disconnected : ConnState()
@@ -39,6 +47,15 @@ class VoiceMateClient(private val context: Context) {
     /** 电脑端回推的真实光标：[x, y, screenW, screenH]，供镜像显示。 */
     val cursor = MutableStateFlow<IntArray?>(null)
 
+    /** 电脑端活动窗口列表（语音页"电脑窗口"区块展示与点选切换）。 */
+    val windows = MutableStateFlow<List<WinItem>>(emptyList())
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var lastUrl: String = ""
+    private var reconnectGen = 0
+    private var reconnectAttempts = 0
+    private var intentional = false
+
     private fun prefs() = context.getSharedPreferences("voicemate", Context.MODE_PRIVATE)
 
     private fun tokenFor(url: String) = prefs().getString("token_$url", null)
@@ -50,6 +67,10 @@ class VoiceMateClient(private val context: Context) {
     private fun d(msg: String) = android.util.Log.d("VoiceMate", msg)
 
     fun connect(url: String, pin: String?) {
+        lastUrl = url
+        reconnectGen++
+        reconnectAttempts = 0
+        intentional = false
         socket?.close(1000, null)
         d("connect $url pin=${pin != null}")
         state.value = ConnState.Connecting(url)
@@ -99,6 +120,15 @@ class VoiceMateClient(private val context: Context) {
                         obj.optInt("x"), obj.optInt("y"),
                         obj.optInt("screenW"), obj.optInt("screenH"),
                     )
+                    "windows" -> {
+                        val arr = obj.optJSONArray("items") ?: org.json.JSONArray()
+                        val list = ArrayList<WinItem>(arr.length())
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            list.add(WinItem(o.optLong("hwnd"), o.optString("title"), o.optString("proc")))
+                        }
+                        windows.value = list
+                    }
                     "pong" -> Unit
                 }
             }
@@ -107,12 +137,14 @@ class VoiceMateClient(private val context: Context) {
                 d("onFailure: $t")
                 pendingSocket = null
                 state.value = ConnState.Failed(t.message ?: "连接失败")
+                scheduleReconnect()
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 d("onClosed code=$code reason=$reason")
                 pendingSocket = null
                 state.value = ConnState.Disconnected
+                scheduleReconnect()
             }
         })
     }
@@ -132,6 +164,15 @@ class VoiceMateClient(private val context: Context) {
 
     fun sendText(content: String) = send(Protocol.text(content))
 
+    /** 一键清空电脑端当前输入框（Ctrl+A + Backspace）。 */
+    fun clearInput() = send(Protocol.clear())
+
+    /** 请求电脑端回推活动窗口列表。 */
+    fun listWindows() = send(Protocol.listWindows())
+
+    /** 切换前台到指定窗口并聚焦其输入框。 */
+    fun activateWin(hwnd: Long) = send(Protocol.activateWin(hwnd))
+
     fun sendMouseAbs(fx: Float, fy: Float) = send(Protocol.mouseAbs(fx.toDouble(), fy.toDouble()))
 
     fun click(btn: String) {
@@ -139,7 +180,30 @@ class VoiceMateClient(private val context: Context) {
         send(Protocol.click(btn, "up"))
     }
 
+    /** 单独按下/抬起鼠标键（触控板长按拖拽：down … up 之间移动光标）。 */
+    fun clickAction(btn: String, action: String) = send(Protocol.click(btn, action))
+
+    /** 滚轮：正值向上。 */
+    fun scroll(dy: Int) = send(Protocol.scroll(dy))
+
+    /** 断线/失败后按指数退避自动重连（1s→2s→4s→…→30s 封顶），与 PROTOCOL §2.3 一致。 */
+    private fun scheduleReconnect() {
+        if (intentional || lastUrl.isEmpty()) return
+        val gen = ++reconnectGen
+        val delayMs = (1000L shl minOf(reconnectAttempts, 5)).coerceAtMost(30_000L)
+        reconnectAttempts++
+        d("reconnect in ${delayMs}ms (#$reconnectAttempts)")
+        scope.launch {
+            delay(delayMs)
+            if (gen != reconnectGen) return@launch   // 被更新的 connect/disconnect 取代
+            if (state.value is ConnState.Connected) return@launch
+            state.value = ConnState.Connecting(lastUrl)
+            connect(lastUrl, null)
+        }
+    }
+
     fun disconnect() {
+        intentional = true
         socket?.close(1000, null)
         socket = null
         state.value = ConnState.Disconnected

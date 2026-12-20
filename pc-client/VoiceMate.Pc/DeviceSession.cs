@@ -175,6 +175,7 @@ public class DeviceSession
                 {
                     var btn = root.TryGetProperty("btn", out var b) ? b.GetString() : "left";
                     var action = root.TryGetProperty("action", out var a) ? a.GetString() : "down";
+                    Log.Write($"click {btn ?? "left"} {action ?? "down"}");
                     InputInjector.Click(btn ?? "left", action ?? "down");
                     break;
                 }
@@ -197,6 +198,25 @@ public class DeviceSession
                         SendJson(new { t = "activated", exe });
                     else
                         SendJson(new { t = "activate_fail", exe });
+                    break;
+                }
+                case "clear":
+                    InputInjector.ClearFocusedInput();
+                    break;
+                case "list_windows":
+                {
+                    var list = WindowsManager.List();
+                    Log.Write($"list_windows -> {list.Count}: " +
+                              string.Join(" | ", list.Take(4).Select(w => w.Title)));
+                    SendJson(new { t = "windows", items = list.Select(w => new { hwnd = w.Hwnd, title = w.Title, proc = w.Process }) });
+                    break;
+                }
+                case "activate_win":
+                {
+                    var hwnd = GetDouble(root, "hwnd", 0);
+                    var ok = hwnd != 0 && WindowsManager.Activate((long)hwnd);
+                    Log.Write($"activate_win hwnd={hwnd} ok={ok}");
+                    SendJson(new { t = ok ? "activated" : "activate_fail", hwnd });
                     break;
                 }
                 case "ping":

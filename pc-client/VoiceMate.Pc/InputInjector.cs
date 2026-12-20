@@ -232,20 +232,38 @@ public static class InputInjector
         return null;
     }
 
+    /// <summary>清空电脑端当前聚焦的输入框：Ctrl+A 全选 → Backspace 删除。</summary>
+    public static void ClearFocusedInput()
+    {
+        PressKey("a", new[] { "ctrl" });
+        Thread.Sleep(30);
+        PressKey("backspace", null);
+    }
+
     /// <summary>
     /// 把窗口带到前台：先还原最小化，再借 AttachThreadInput 把当前前台窗口的
-    /// 输入线程临时附加到本线程，绕过 Windows 的焦点抢占限制。
+    /// 输入线程临时附加到本线程，绕过 Windows 的焦点抢占限制；
+    /// SetForegroundWindow 失败时再用"最小化→还原"兜底（强制获得前台资格）。
     /// </summary>
-    private static void BringToFront(IntPtr hWnd)
+    public static void BringToFront(IntPtr hWnd)
     {
-        if (NativeInput.IsIconic(hWnd)) NativeInput.ShowWindow(hWnd, NativeInput.SW_RESTORE);
+        bool wasIconic = NativeInput.IsIconic(hWnd);
+        if (wasIconic) NativeInput.ShowWindow(hWnd, NativeInput.SW_RESTORE);
         var fg = NativeInput.GetForegroundWindow();
         uint fgTid = fg != IntPtr.Zero ? NativeInput.GetWindowThreadProcessId(fg, IntPtr.Zero) : 0;
         uint myTid = NativeInput.GetCurrentThreadId();
         bool attached = fgTid != 0 && fgTid != myTid
             && NativeInput.AttachThreadInput(myTid, fgTid, true);
-        NativeInput.SetForegroundWindow(hWnd);
+        bool ok = NativeInput.SetForegroundWindow(hWnd);
+        if (!ok)
+        {
+            // 兜底：最小化再还原，让 Windows 重新授予该窗口前台资格
+            NativeInput.ShowWindow(hWnd, NativeInput.SW_MINIMIZE);
+            NativeInput.ShowWindow(hWnd, NativeInput.SW_RESTORE);
+            ok = NativeInput.SetForegroundWindow(hWnd);
+        }
         if (attached) NativeInput.AttachThreadInput(myTid, fgTid, false);
+        Log.Write($"BringToFront hwnd={hWnd.ToInt64()} iconic={wasIconic} attached={attached} setFg={ok}");
     }
 }
 

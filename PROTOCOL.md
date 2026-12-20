@@ -31,6 +31,9 @@
 | `{"t":"scroll","dy":-120}` | 滚轮，正值向上。 |
 | `{"t":"inject_mode","mode":"m"}` | m ∈ `type`（默认，光标处键入）\| `clipboard`（剪贴板+Ctrl+V，特殊软件降级用）。 |
 | `{"t":"activate","exe":"notepad"}` | 把电脑端指定进程的主窗口带到前台（可省略 .exe）。电脑端回 `{"t":"activated","exe":...}` 或 `{"t":"activate_fail","exe":...}`。 |
+| `{"t":"clear"}` | 一键清空电脑端当前聚焦的输入框：Ctrl+A 全选 → Backspace 删除。 |
+| `{"t":"list_windows"}` | 请求电脑端回推活动窗口列表（见下 `windows` 帧）。 |
+| `{"t":"activate_win","hwnd":123456}` | 切换到 `windows` 帧里的指定窗口：BringToFront + UIA 聚焦其第一个可编辑控件。回 `{"t":"activated","hwnd":...}` 或 `{"t":"activate_fail","hwnd":...}`。 |
 
 ## 4. 电脑 → 手机
 
@@ -39,7 +42,7 @@
 | `{"t":"auth_ok","token":"...","pcName":"..."}` / `{"t":"auth_fail","reason":"..."}` | 鉴权结果。 |
 | `{"t":"cursor","x":960,"y":540,"screenW":1920,"screenH":1080}` | 真实光标位置，约 7Hz 推送，供手机端"电脑屏幕镜像"显示。 |
 | `{"t":"foreground","exe":"chrome.exe","title":"..."}` | 前台窗口信息（P2：情境感知快捷栏）。 |
-| `{"t":"windows","items":[{"id":123,"title":"..."}]}` | 打开的窗口列表（P2：窗口面板）。 |
+| `{"t":"windows","items":[{"hwnd":123456,"title":"...","proc":"notepad"}]}` | 活动窗口列表（响应 `list_windows`）：可见、有标题、非工具窗、非 DWM 隐藏、非本进程，最多 24 个。 |
 | `{"t":"pong"}` | 心跳应答。 |
 
 ## 5. 约定与边界

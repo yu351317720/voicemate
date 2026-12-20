@@ -189,6 +189,9 @@ fun ConnectScreen(model: AppModel) {
                 fontSize = 12.sp, color = Color(0xFF94A3B8),
             )
         }
+
+        Spacer(Modifier.weight(1f))
+        GitHubFooter()
     }
 
     if (showPin) {

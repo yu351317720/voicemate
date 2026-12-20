@@ -34,6 +34,13 @@ object Protocol {
 
     fun ping(): String = JSONObject().put("t", "ping").toString()
 
+    fun clear(): String = JSONObject().put("t", "clear").toString()
+
+    fun listWindows(): String = JSONObject().put("t", "list_windows").toString()
+
+    fun activateWin(hwnd: Long): String =
+        JSONObject().put("t", "activate_win").put("hwnd", hwnd).toString()
+
     fun parse(json: String): JSONObject? = try {
         JSONObject(json)
     } catch (e: Exception) {
