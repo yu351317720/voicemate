@@ -1,0 +1,288 @@
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+
+namespace VoiceMate.Pc;
+
+/// <summary>
+/// 一条已连接设备的会话：鉴权 → 消息分发（文字/按键/鼠标）→ 光标位置回推。
+/// LAN 与中继模式共用：谁把 WebSocket 递进来，谁就负责创建会话。
+/// </summary>
+public class DeviceSession
+{
+    private readonly WebSocket _ws;
+    private readonly AppConfig _cfg;
+    private readonly Action<DeviceSession> _onClosed;
+    private readonly CancellationTokenSource _cts = new();
+
+    public string Remote { get; }
+    public bool Authenticated { get; private set; }
+    public string? DeviceName { get; private set; }
+
+    private string _injectMode = "type";
+    private volatile bool _closed;
+
+    public DeviceSession(WebSocket ws, string remote, AppConfig cfg, Action<DeviceSession> onClosed)
+    {
+        _ws = ws;
+        Remote = remote;
+        _cfg = cfg;
+        _onClosed = onClosed;
+    }
+
+    public async Task RunAsync()
+    {
+        try
+        {
+            // 1) 等待鉴权帧（跳过中继控制帧如 relay_joined；120s 总超时）
+            using var authTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+            string? first = null;
+            while (true)
+            {
+                var frame = await ReceiveAsync(authTimeout.Token).ConfigureAwait(false);
+                if (frame == null) break;
+                if (GetTopT(frame) == "auth") { first = frame; break; }
+            }
+            if (first == null || !TryAuthenticate(first))
+            {
+                CloseQuietly();
+                return;
+            }
+            Authenticated = true;
+            Log.Write($"device authenticated: {Remote} ({DeviceName})");
+
+            // 2) 光标位置回推循环（约 7Hz，供手机端镜像显示）+ 悬空 down 清理
+            var cursorLoop = Task.Run(() => CursorLoopAsync());
+
+            // 3) 主消息循环
+            while (!_closed)
+            {
+                var msg = await ReceiveAsync(_cts.Token).ConfigureAwait(false);
+                if (msg == null) break;
+                Dispatch(msg);
+            }
+            await cursorLoop;
+        }
+        catch (OperationCanceledException) { }
+        catch (WebSocketException) { }
+        catch (Exception ex)
+        {
+            Log.Write($"session error [{Remote}]: {ex.Message}");
+        }
+        finally
+        {
+            Authenticated = false;
+            _cts.Cancel();
+            CloseQuietly();
+            _onClosed(this);
+        }
+    }
+
+    private static string? GetTopT(string raw)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            return doc.RootElement.TryGetProperty("t", out var t) ? t.GetString() : null;
+        }
+        catch { return null; }
+    }
+
+    private bool TryAuthenticate(string raw)
+    {
+        JsonDocument doc;
+        try { doc = JsonDocument.Parse(raw); }
+        catch { SendJson(new { t = "auth_fail", reason = "bad_json" }); return false; }
+
+        using (doc)
+        {
+            var root = doc.RootElement;
+            if (root.TryGetProperty("t", out var tEl) && tEl.GetString() == "auth")
+            {
+                if (root.TryGetProperty("token", out var tokenEl) &&
+                    _cfg.Tokens.Contains(tokenEl.GetString() ?? ""))
+                {
+                    DeviceName = "paired-device";
+                    SendJson(new { t = "auth_ok", token = tokenEl.GetString(), pcName = Environment.MachineName });
+                    return true;
+                }
+                if (root.TryGetProperty("pin", out var pinEl) &&
+                    pinEl.GetString() == _cfg.Pin)
+                {
+                    var newToken = _cfg.IssueToken();
+                    DeviceName = "new-pairing";
+                    SendJson(new { t = "auth_ok", token = newToken, pcName = Environment.MachineName });
+                    return true;
+                }
+                SendJson(new { t = "auth_fail", reason = root.TryGetProperty("token", out _) ? "unknown_token" : "pin_mismatch" });
+                return false;
+            }
+            SendJson(new { t = "auth_fail", reason = "expected_auth_first" });
+            return false;
+        }
+    }
+
+    private void Dispatch(string raw)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("t", out var tEl)) return;
+
+            switch (tEl.GetString())
+            {
+                case "text":
+                {
+                    var content = root.TryGetProperty("content", out var c) ? c.GetString() : null;
+                    if (string.IsNullOrEmpty(content)) return;
+                    if (_injectMode == "clipboard") InputInjector.PasteText(content);
+                    else InputInjector.TypeText(content);
+                    break;
+                }
+                case "key":
+                {
+                    var key = root.TryGetProperty("key", out var k) ? k.GetString() : null;
+                    if (key != null) InputInjector.PressKey(key, null);
+                    break;
+                }
+                case "combo":
+                {
+                    var key = root.TryGetProperty("key", out var k) ? k.GetString() : null;
+                    var mods = new List<string>();
+                    if (root.TryGetProperty("mods", out var m) && m.ValueKind == JsonValueKind.Array)
+                        foreach (var el in m.EnumerateArray())
+                            if (el.GetString() is string s) mods.Add(s);
+                    if (key != null) InputInjector.PressKey(key, mods);
+                    break;
+                }
+                case "mouse_abs":
+                {
+                    var fx = GetDouble(root, "fx", 0.5);
+                    var fy = GetDouble(root, "fy", 0.5);
+                    var (w, h) = InputInjector.ScreenSize();
+                    InputInjector.MoveAbsolute((int)(fx * w), (int)(fy * h));
+                    break;
+                }
+                case "mouse_rel":
+                {
+                    var dx = (int)GetDouble(root, "dx", 0);
+                    var dy = (int)GetDouble(root, "dy", 0);
+                    InputInjector.MoveRelative(dx, dy);
+                    break;
+                }
+                case "click":
+                {
+                    var btn = root.TryGetProperty("btn", out var b) ? b.GetString() : "left";
+                    var action = root.TryGetProperty("action", out var a) ? a.GetString() : "down";
+                    InputInjector.Click(btn ?? "left", action ?? "down");
+                    break;
+                }
+                case "scroll":
+                {
+                    var dy = (int)GetDouble(root, "dy", -120);
+                    InputInjector.Scroll(dy);
+                    break;
+                }
+                case "inject_mode":
+                {
+                    _injectMode = root.TryGetProperty("mode", out var m) ? m.GetString() ?? "type" : "type";
+                    Log.Write($"inject mode -> {_injectMode}");
+                    break;
+                }
+                case "activate":
+                {
+                    var exe = root.TryGetProperty("exe", out var e) ? e.GetString() : null;
+                    if (!string.IsNullOrEmpty(InputInjector.ActivateApp(exe!)))
+                        SendJson(new { t = "activated", exe });
+                    else
+                        SendJson(new { t = "activate_fail", exe });
+                    break;
+                }
+                case "ping":
+                    SendJson(new { t = "pong" });
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"dispatch error: {ex.Message}");
+        }
+    }
+
+    private static double GetDouble(JsonElement root, string name, double fallback)
+    {
+        if (root.TryGetProperty(name, out var el) &&
+            el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var v)) return v;
+        return fallback;
+    }
+
+    private async Task CursorLoopAsync()
+    {
+        while (!_closed && Authenticated && !_cts.IsCancellationRequested)
+        {
+            try
+            {
+                InputInjector.FlushStaleDowns();
+                var (x, y) = InputInjector.GetCursor();
+                var (w, h) = InputInjector.ScreenSize();
+                SendJson(new { t = "cursor", x, y, screenW = w, screenH = h });
+                await Task.Delay(140, _cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { break; }
+            catch { break; }
+        }
+    }
+
+    private async Task<string?> ReceiveAsync(CancellationToken ct)
+    {
+        var buffer = new byte[16 * 1024];
+        var sb = new StringBuilder();
+        while (true)
+        {
+            WebSocketReceiveResult result;
+            try
+            {
+                result = await _ws.ReceiveAsync(buffer, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { return null; }
+            catch (WebSocketException) { return null; }
+
+            if (result.MessageType == WebSocketMessageType.Close) return null;
+            sb.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
+            if (result.EndOfMessage) return sb.ToString();
+            if (sb.Length > 256 * 1024) return null; // 单帧上限保护
+        }
+    }
+
+    private void SendJson(object obj)
+    {
+        if (_closed || _ws.State != WebSocketState.Open) return;
+        try
+        {
+            var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(obj));
+            var sendTask = _ws.SendAsync(bytes, WebSocketMessageType.Text, true, _cts.Token);
+            // 心跳循环里 fire-and-forget 可接受；失败由下次循环暴露
+            if (!sendTask.IsCompleted) sendTask.ContinueWith(t => { }, TaskScheduler.Default);
+            else sendTask.GetAwaiter().GetResult();
+        }
+        catch { /* 连接已断 */ }
+    }
+
+    /// <summary>服务停止时由 LanServer 调用。</summary>
+    public void CloseForShutdown() => CloseQuietly();
+
+    private void CloseQuietly()
+    {
+        if (_closed) return;
+        _closed = true;
+        try
+        {
+            if (_ws.State == WebSocketState.Open)
+                _ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None)
+                   .GetAwaiter().GetResult();
+        }
+        catch { }
+        _ws.Dispose();
+    }
+}

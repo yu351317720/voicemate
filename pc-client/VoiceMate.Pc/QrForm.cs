@@ -1,0 +1,85 @@
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Net;
+using System.Net.Sockets;
+using ZXing;
+using ZXing.Common;
+
+namespace VoiceMate.Pc;
+
+/// <summary>局域网地址探测（托盘 / 面板 / 二维码共用）。</summary>
+public static class NetInfo
+{
+    public static string LanIp()
+    {
+        try
+        {
+            foreach (var a in Dns.GetHostAddresses(Dns.GetHostName()))
+                if (a.AddressFamily == AddressFamily.InterNetwork && !a.ToString().StartsWith("169.254"))
+                    return a.ToString();
+        }
+        catch { }
+        return "127.0.0.1";
+    }
+
+    /// <summary>二维码内容：voicemate://host:port/voicemate?pin=xxxx（扫后自动填地址+配对码）。</summary>
+    public static string BuildQrContent(AppConfig cfg)
+        => $"voicemate://{LanIp()}:{cfg.Port}/voicemate?pin={cfg.Pin}";
+}
+
+/// <summary>扫码连接二维码窗口。</summary>
+public class QrForm : Form
+{
+    public QrForm(string content)
+    {
+        Text = "VoiceMate · 扫码连接";
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterScreen;
+
+        var bmp = RenderQr(content, 360);
+        var pic = new PictureBox
+        {
+            Image = bmp,
+            SizeMode = PictureBoxSizeMode.AutoSize,
+            Location = new Point(24, 24),
+        };
+        var label = new Label
+        {
+            AutoSize = true,
+            Location = new Point(24, pic.Height + 40),
+            Text = content + "\n用手机端语音伴侣扫一下：自动填入地址与配对码",
+            Font = new Font("Segoe UI", 9F),
+            ForeColor = Color.FromArgb(100, 116, 139),
+        };
+        ClientSize = new Size(pic.Width + 48, pic.Height + 120);
+        Controls.Add(pic);
+        Controls.Add(label);
+    }
+
+    /// <summary>--qr 模式：把二维码写到文件（验证用）。</summary>
+    public static void WriteFile(string path, AppConfig cfg)
+    {
+        RenderQr(NetInfo.BuildQrContent(cfg), 480).Save(path, ImageFormat.Png);
+    }
+
+    /// <summary>ZXing PixelData 编码 + LockBits 拷贝成 Bitmap（含 2 模块静区）。</summary>
+    private static Bitmap RenderQr(string content, int size)
+    {
+        var writer = new BarcodeWriterPixelData
+        {
+            Format = BarcodeFormat.QR_CODE,
+            Options = new EncodingOptions { Width = size, Height = size, Margin = 2 },
+        };
+        var pd = writer.Write(content);
+        var bmp = new Bitmap(pd.Width, pd.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        var rect = new Rectangle(0, 0, pd.Width, pd.Height);
+        var bits = bmp.LockBits(rect, System.Drawing.Imaging.ImageLockMode.WriteOnly,
+            System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        System.Runtime.InteropServices.Marshal.Copy(pd.Pixels, 0, bits.Scan0, pd.Pixels.Length);
+        bmp.UnlockBits(bits);
+        return bmp;
+    }
+}

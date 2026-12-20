@@ -1,0 +1,79 @@
+# VoiceMate 语音伴侣
+
+把手机变成台式机的「无线控制座舱」：用系统输入法说话 → 文字自动出现在电脑光标处；手机同时可以当鼠标用。目标是完全替代电脑的键盘和鼠标（iOS 暂缓，先做 Windows + Android）。
+
+## 仓库结构
+
+```
+voicemate/
+├── PROTOCOL.md          # 手机 ↔ 电脑 通信协议（两端共同契约）
+├── pc-client/           # 电脑端（C# .NET 8 WinForms 托盘程序）
+│   ├── VoiceMate.Pc/    #   托盘 + WebSocket 服务 + SendInput 键鼠注入
+│   └── smoke-test.mjs   #   冒烟测试（node smoke-test.mjs <pin>）
+├── android-client/      # 安卓端（Kotlin + Jetpack Compose）
+└── relay-server/        # 验证码模式中继服务器（Node.js + ws）
+    └── relay-test.mjs   #   中继联调测试
+```
+
+界面原型（可视化）：仓库根目录 `../ui-prototype.html`，浏览器打开。
+
+## 电脑端（pc-client）
+
+- 托盘常驻：状态图标 + 右键菜单（连接面板 / 重新生成配对码 / 复制局域网地址 / 退出）。
+- 局域网模式：监听 `0.0.0.0:8765`，路径 `/voicemate`；手机用 PIN 配对后免配直连。
+- 文字注入：默认在光标处逐字键入（Unicode SendInput，中文无损）；可切换剪贴板+Ctrl+V 降级模式。
+- 鼠标注入：绝对定位（镜像）与相对位移（触控板）、三键点击、滚轮；光标位置约 7Hz 回推手机做镜像显示。
+- 需要管理员权限运行（绑定 `+` 前缀 + 注入管理员程序）；非管理员开发机自动退化为 localhost 绑定。
+
+构建与运行：
+
+```bash
+dotnet build voicemate/pc-client/VoiceMate.Pc        # 编译
+# 正式使用（带托盘，需管理员）：
+voicemate/pc-client/VoiceMate.Pc/bin/Debug/net8.0-windows/VoiceMate.Pc.exe
+# 无托盘调试：
+dotnet voicemate/pc-client/VoiceMate.Pc/bin/Debug/net8.0-windows/VoiceMate.Pc.dll --server-only
+```
+
+配置与日志：`%APPDATA%/VoiceMate/config.json`（端口/PIN/设备令牌）、`voice.log`。
+
+## 安卓端（android-client）
+
+- 连接页：局域网（填电脑地址，模拟器填 `10.0.2.2`）/ 验证码（中继地址 + 6 位码）；首次 PIN 配对后记住设备。
+- 主输入页：系统键盘语音输入 → 发送 → 电脑光标处上屏。
+- 鼠标页：电脑屏幕光标镜像 + 鼠标形触控区（滑动实时映射）+ 三键 + 灵敏度 + 底部语音输入发送行。
+
+构建（需 Android SDK 35 + JDK 17 + Gradle 8.x）：
+
+```bash
+cd voicemate/android-client
+gradle :app:assembleDebug        # 或工具链就绪后用插件 android_build_app
+```
+
+## 中继服务器（relay-server）
+
+验证码模式：电脑与手机各连 `ws://host:8790/room/<code>?role=pc|phone`，中继按房间原样转发。验证码即房间号，电脑端刷新验证码 = 换房间。
+
+```bash
+cd voicemate/relay-server && npm install && node server.js
+node relay-test.mjs              # 联调自检
+```
+
+## 当前进度
+
+- [x] 协议定义（PROTOCOL.md，含 activate 消息）
+- [x] 电脑端：托盘 + WS 服务 + 键鼠注入 + 光标镜像回推（冒烟 + 记事本注入实测通过）
+- [x] 安卓端：三页面 + WS 客户端（APK 编译通过，模拟器运行）
+- [x] 中继服务器 + 联调测试（通过）
+- [x] **端到端联调（模拟器实测）**：PIN 配对 → 手机发文字 → 记事本落盘；手机触控板滑动 → 电脑光标实时移动；光标镜像 7Hz 回推手机
+- [ ] 电脑端中继模式接入（`--relay` 参数，让验证码模式走通电脑端）
+- [ ] 控制键层、窗口面板、情境快捷栏（P2）
+- [ ] Android 系统级 HID 兜底模式（P3，补登录屏/UAC 盲区）
+- [ ] iOS 客户端（暂缓，Windows 无法测试）
+
+## 已知环境注意事项
+
+- `adb shell input text` 不支持中文（会 NPE）；中文注入请用电脑端链路或剪贴板验证。
+- 记事本注入后需 Ctrl+S 才落盘，自动化验证要补发 Ctrl+S。
+- 非管理员 shell 下 HttpListener 只能绑 localhost/127.0.0.1；正式 exe（manifest requireAdministrator）绑 `+` 后局域网可达。
+- 软键盘会遮挡弹窗确认按钮，自动化操作时先收键盘再点确认。

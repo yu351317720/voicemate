@@ -1,0 +1,183 @@
+using System.Net;
+using System.Net.Sockets;
+
+namespace VoiceMate.Pc;
+
+/// <summary>托盘图标 + 右键菜单 + 连接面板窗口。</summary>
+public class TrayController : IDisposable
+{
+    private readonly VoiceMateApp _app;
+    private readonly NotifyIcon _icon;
+    private readonly ContextMenuStrip _menu;
+    private readonly ToolStripMenuItem _statusItem;
+    private StatusForm? _form;
+
+    public TrayController(VoiceMateApp app)
+    {
+        _app = app;
+
+        _menu = new ContextMenuStrip();
+        _statusItem = new ToolStripMenuItem { Enabled = false };
+        var panelItem = new ToolStripMenuItem("连接面板…", null, (_, __) => ShowForm());
+        var regenItem = new ToolStripMenuItem("重新生成配对码", null, (_, __) => RegeneratePin());
+        var qrItem = new ToolStripMenuItem("扫码连接二维码…", null,
+            (_, __) => new QrForm(NetInfo.BuildQrContent(app.Cfg)).Show());
+        var copyItem = new ToolStripMenuItem("复制局域网地址", null, (_, __) => CopyAddress());
+        var exitItem = new ToolStripMenuItem("退出", null, (_, __) => _app.ExitApp());
+        _menu.Items.Add(_statusItem);
+        _menu.Items.Add(new ToolStripSeparator());
+        _menu.Items.Add(panelItem);
+        _menu.Items.Add(regenItem);
+        _menu.Items.Add(qrItem);
+        _menu.Items.Add(copyItem);
+        _menu.Items.Add(new ToolStripSeparator());
+        _menu.Items.Add(exitItem);
+
+        _icon = new NotifyIcon
+        {
+            Icon = SystemIcons.Application,
+            Text = "VoiceMate",
+            Visible = true,
+            ContextMenuStrip = _menu,
+        };
+        _icon.DoubleClick += (_, __) => ShowForm();
+
+        app.Server.StateChanged += Refresh;
+        Refresh();
+
+        _icon.ShowBalloonTip(6000, "VoiceMate 已启动",
+            $"{Address()}\n配对码 {_app.Cfg.Pin}", ToolTipIcon.Info);
+    }
+
+    private string Address()
+    {
+        return $"ws://{NetInfo.LanIp()}:{_app.Cfg.Port}/voicemate";
+    }
+
+    private void Refresh()
+    {
+        var text = $"PIN {_app.Cfg.Pin} · {_app.Server.ConnectedCount} 台设备";
+        _statusItem.Text = text;
+        _icon.Text = "VoiceMate · " + text;
+        if (_form != null && !_form.IsDisposed) _form.RefreshInfo();
+    }
+
+    private void RegeneratePin()
+    {
+        _app.Cfg.Pin = Random.Shared.Next(1000, 10000).ToString("D4");
+        _app.Cfg.Save();
+        Refresh();
+        _icon.ShowBalloonTip(4000, "VoiceMate", "新配对码：" + _app.Cfg.Pin, ToolTipIcon.Info);
+    }
+
+    private void CopyAddress()
+    {
+        try { Clipboard.SetText(Address()); } catch { }
+        _icon.ShowBalloonTip(2500, "VoiceMate", "已复制：" + Address(), ToolTipIcon.Info);
+    }
+
+    private void ShowForm()
+    {
+        if (_form == null || _form.IsDisposed)
+        {
+            _form = new StatusForm(_app);
+            _form.FormClosed += (_, __) => _form = null;
+        }
+        _form.Show();
+        _form.Activate();
+    }
+
+    public void Dispose()
+    {
+        _app.Server.StateChanged -= Refresh;
+        _icon.Visible = false;
+        _icon.Dispose();
+        _form?.Dispose();
+    }
+}
+
+/// <summary>连接面板：监听地址、配对码、已连设备、实时日志。</summary>
+public class StatusForm : Form
+{
+    private readonly VoiceMateApp _app;
+    private readonly Label _addrLabel;
+    private readonly Label _devLabel;
+    private readonly Label _pinLabel;
+    private readonly TextBox _logBox;
+
+    public StatusForm(VoiceMateApp app)
+    {
+        _app = app;
+        Text = "VoiceMate · 连接面板";
+        Width = 560;
+        Height = 440;
+        StartPosition = FormStartPosition.CenterScreen;
+        ShowInTaskbar = false;
+        MinimizeBox = false;
+        MaximizeBox = false;
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+
+        var top = new Panel { Dock = DockStyle.Top, Height = 92, Padding = new Padding(14, 10, 14, 6) };
+        _addrLabel = new Label { AutoSize = true, Location = new Point(14, 10), Font = new Font("Segoe UI", 9.5F) };
+        _devLabel = new Label { AutoSize = true, Location = new Point(14, 34), Font = new Font("Segoe UI", 9F), ForeColor = Color.Gray };
+        _pinLabel = new Label { AutoSize = true, Location = new Point(14, 54), Font = new Font("Segoe UI", 15F, FontStyle.Bold), ForeColor = Color.FromArgb(29, 78, 216) };
+        top.Controls.Add(_addrLabel);
+        top.Controls.Add(_devLabel);
+        top.Controls.Add(_pinLabel);
+
+        _logBox = new TextBox
+        {
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Vertical,
+            Dock = DockStyle.Fill,
+            BackColor = Color.White,
+            Font = new Font("Consolas", 9F),
+        };
+
+        var bar = new Panel { Dock = DockStyle.Top, Height = 48, Padding = new Padding(10, 7, 10, 7) };
+        var qrBtn = new Button
+        {
+            Text = "📱 显示扫码连接二维码",
+            Dock = DockStyle.Fill,
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Segoe UI", 10F),
+        };
+        qrBtn.Click += (_, __) => new QrForm(NetInfo.BuildQrContent(_app.Cfg)).Show();
+        bar.Controls.Add(qrBtn);
+
+        Controls.Add(_logBox);
+        Controls.Add(bar);
+        Controls.Add(top);
+
+        RefreshInfo();
+        _app.Server.StateChanged += RefreshInfo;
+        Log.Line += line =>
+        {
+            if (IsDisposed) return;
+            if (InvokeRequired) { try { BeginInvoke(() => AppendLog(line)); } catch { } }
+            else AppendLog(line);
+        };
+    }
+
+    public void RefreshInfo()
+    {
+        if (IsDisposed) return;
+        _addrLabel.Text = "监听：" + _app.Server.ListenUrl + "　→　" + $"ws://{NetInfo.LanIp()}:{_app.Cfg.Port}/voicemate";
+        var sessions = _app.Server.Sessions.Where(s => s.Authenticated).ToList();
+        _devLabel.Text = sessions.Count == 0
+            ? "已连接设备：无"
+            : "已连接：" + string.Join("、", sessions.Select(s => $"{s.Remote}（{s.DeviceName}）"));
+        var relayText = _app.Relay == null
+            ? "中继：未启用"
+            : _app.Relay.Connected
+                ? $"中继：已连接 · 验证码 {_app.Relay.RoomCode}（手机验证码模式填这个）"
+                : "中继：连接中…";
+        _pinLabel.Text = "配对码 " + _app.Cfg.Pin + "　" + relayText;
+    }
+
+    private void AppendLog(string line)
+    {
+        _logBox.AppendText(line + Environment.NewLine);
+    }
+}

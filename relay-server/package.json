@@ -1,0 +1,14 @@
+{
+  "name": "voicemate-relay",
+  "version": "0.1.0",
+  "private": true,
+  "description": "VoiceMate 验证码模式中继服务器：6 位验证码 = 房间号，按角色转发 JSON 帧",
+  "type": "commonjs",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
