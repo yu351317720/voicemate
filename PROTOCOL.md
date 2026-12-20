@@ -34,6 +34,7 @@
 | `{"t":"clear"}` | 一键清空电脑端当前聚焦的输入框：Ctrl+A 全选 → Backspace 删除。 |
 | `{"t":"list_windows"}` | 请求电脑端回推活动窗口列表（见下 `windows` 帧）。 |
 | `{"t":"activate_win","hwnd":123456}` | 切换到 `windows` 帧里的指定窗口：BringToFront + UIA 聚焦其第一个可编辑控件。回 `{"t":"activated","hwnd":...}` 或 `{"t":"activate_fail","hwnd":...}`。 |
+| `{"t":"minimize_win","hwnd":123456}` | 最小化该窗口（手机端对当前前台窗口"再按一次"触发）。回 `{"t":"minimized","hwnd":...}` 或 `{"t":"activate_fail","hwnd":...}`。 |
 
 ## 4. 电脑 → 手机
 
@@ -42,7 +43,7 @@
 | `{"t":"auth_ok","token":"...","pcName":"..."}` / `{"t":"auth_fail","reason":"..."}` | 鉴权结果。 |
 | `{"t":"cursor","x":960,"y":540,"screenW":1920,"screenH":1080}` | 真实光标位置，约 7Hz 推送，供手机端"电脑屏幕镜像"显示。 |
 | `{"t":"foreground","exe":"chrome.exe","title":"..."}` | 前台窗口信息（P2：情境感知快捷栏）。 |
-| `{"t":"windows","items":[{"hwnd":123456,"title":"...","proc":"notepad"}]}` | 活动窗口列表（响应 `list_windows`）：可见、有标题、非工具窗、非 DWM 隐藏、非本进程，最多 24 个。 |
+| `{"t":"windows","fg":9832872,"items":[{"hwnd":123456,"title":"...","proc":"notepad"}]}` | 活动窗口列表（响应 `list_windows`）：可见、有标题、非工具窗、非 DWM 隐藏、非本进程，最多 24 个；`fg` 为当前前台窗口 hwnd（手机端高亮"当前"卡片并用它判定再按=最小化）。 |
 | `{"t":"pong"}` | 心跳应答。 |
 
 ## 5. 约定与边界

@@ -41,6 +41,9 @@ object Protocol {
     fun activateWin(hwnd: Long): String =
         JSONObject().put("t", "activate_win").put("hwnd", hwnd).toString()
 
+    fun minimizeWin(hwnd: Long): String =
+        JSONObject().put("t", "minimize_win").put("hwnd", hwnd).toString()
+
     fun parse(json: String): JSONObject? = try {
         JSONObject(json)
     } catch (e: Exception) {
