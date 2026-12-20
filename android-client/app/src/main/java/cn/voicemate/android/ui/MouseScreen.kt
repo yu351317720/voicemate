@@ -120,8 +120,9 @@ fun MouseScreen(model: AppModel) {
                     detectDragGestures(
                         onDrag = { change, _ ->
                             change.consume()
-                            val fx = (change.position.x / size.width).coerceIn(0.04f, 0.96f)
-                            val fy = (change.position.y / size.height).coerceIn(0.06f, 0.94f)
+                            // 全范围映射：触控区边缘 = 屏幕边缘，否则任务栏等边缘区域够不到
+                            val fx = (change.position.x / size.width).coerceIn(0f, 1f)
+                            val fy = (change.position.y / size.height).coerceIn(0f, 1f)
                             model.client.sendMouseAbs(fx, fy)
                         },
                     )
