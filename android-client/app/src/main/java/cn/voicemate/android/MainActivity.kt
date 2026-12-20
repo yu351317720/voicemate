@@ -23,7 +23,8 @@ import cn.voicemate.android.ui.MouseScreen
 class AppModel(context: Context) {
     val client = VoiceMateClient(context)
     val prefs = context.getSharedPreferences("voicemate", Context.MODE_PRIVATE)
-    var mouseMode by mutableStateOf(false)
+    // 连接后的首屏 = 鼠标控制页（语音页经"语音页"按钮切换）
+    var mouseMode by mutableStateOf(true)
 }
 
 class MainActivity : ComponentActivity() {
