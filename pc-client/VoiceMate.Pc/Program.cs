@@ -31,7 +31,7 @@ public class VoiceMateApp : ApplicationContext
     public RelayClient? Relay { get; }
     private readonly CancellationTokenSource _relayCts = new();
 
-    public VoiceMateApp(bool headless)
+    public VoiceMateApp(bool headless, bool showPanel = false)
     {
         _headless = headless;
         Cfg = AppConfig.Load();
@@ -43,7 +43,11 @@ public class VoiceMateApp : ApplicationContext
             Relay = new RelayClient(Cfg, Log.Write);
             _ = Task.Run(() => Relay.RunLoopAsync(_relayCts.Token));
         }
-        if (!headless) _tray = new TrayController(this);
+        if (!headless)
+        {
+            _tray = new TrayController(this);
+            if (showPanel) _tray.ShowPanelNow();
+        }
     }
 
     /// <summary>--server-only：无托盘运行（调试/CI 用），Ctrl+C 退出。</summary>
@@ -84,7 +88,8 @@ internal static class Program
         }
 
         var headless = args.Contains("--server-only", StringComparer.OrdinalIgnoreCase);
-        var app = new VoiceMateApp(headless);
+        var showPanel = args.Contains("--panel", StringComparer.OrdinalIgnoreCase);
+        var app = new VoiceMateApp(headless, showPanel);
         if (headless) app.RunHeadlessAsync().GetAwaiter().GetResult();
         else Application.Run(app);
     }

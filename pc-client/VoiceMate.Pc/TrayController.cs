@@ -20,15 +20,12 @@ public class TrayController : IDisposable
         _statusItem = new ToolStripMenuItem { Enabled = false };
         var panelItem = new ToolStripMenuItem("连接面板…", null, (_, __) => ShowForm());
         var regenItem = new ToolStripMenuItem("重新生成配对码", null, (_, __) => RegeneratePin());
-        var qrItem = new ToolStripMenuItem("扫码连接二维码…", null,
-            (_, __) => new QrForm(NetInfo.BuildQrContent(app.Cfg)).Show());
         var copyItem = new ToolStripMenuItem("复制局域网地址", null, (_, __) => CopyAddress());
         var exitItem = new ToolStripMenuItem("退出", null, (_, __) => _app.ExitApp());
         _menu.Items.Add(_statusItem);
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(panelItem);
         _menu.Items.Add(regenItem);
-        _menu.Items.Add(qrItem);
         _menu.Items.Add(copyItem);
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(exitItem);
@@ -76,6 +73,9 @@ public class TrayController : IDisposable
         _icon.ShowBalloonTip(2500, "VoiceMate", "已复制：" + Address(), ToolTipIcon.Info);
     }
 
+    /// <summary>--panel：启动时立即显示连接面板（验证/调试用）。</summary>
+    public void ShowPanelNow() => ShowForm();
+
     private void ShowForm()
     {
         if (_form == null || _form.IsDisposed)
@@ -104,6 +104,9 @@ public class StatusForm : Form
     private readonly Label _devLabel;
     private readonly Label _pinLabel;
     private readonly TextBox _logBox;
+    private readonly PictureBox _qrPic;
+    private readonly Label _qrCaption;
+    private string _lastQrContent = "";
 
     public StatusForm(VoiceMateApp app)
     {
@@ -135,19 +138,27 @@ public class StatusForm : Form
             Font = new Font("Consolas", 9F),
         };
 
-        var bar = new Panel { Dock = DockStyle.Top, Height = 48, Padding = new Padding(10, 7, 10, 7) };
-        var qrBtn = new Button
+        // 底部：扫码连接二维码直接内嵌在面板里（不再弹窗），日志区域相应缩小
+        var qrPanel = new Panel { Dock = DockStyle.Bottom, Height = 192 };
+        _qrPic = new PictureBox
         {
-            Text = "📱 显示扫码连接二维码",
-            Dock = DockStyle.Fill,
-            FlatStyle = FlatStyle.Flat,
-            Font = new Font("Segoe UI", 10F),
+            SizeMode = PictureBoxSizeMode.Zoom,
+            Location = new Point(16, 12),
+            Size = new Size(164, 164),
         };
-        qrBtn.Click += (_, __) => new QrForm(NetInfo.BuildQrContent(_app.Cfg)).Show();
-        bar.Controls.Add(qrBtn);
+        _qrCaption = new Label
+        {
+            AutoSize = false,
+            Location = new Point(198, 14),
+            Size = new Size(338, 164),
+            Font = new Font("Segoe UI", 9F),
+            ForeColor = Color.FromArgb(100, 116, 139),
+        };
+        qrPanel.Controls.Add(_qrPic);
+        qrPanel.Controls.Add(_qrCaption);
 
         Controls.Add(_logBox);
-        Controls.Add(bar);
+        Controls.Add(qrPanel);
         Controls.Add(top);
 
         RefreshInfo();
@@ -174,6 +185,18 @@ public class StatusForm : Form
                 ? $"中继：已连接 · 验证码 {_app.Relay.RoomCode}（手机验证码模式填这个）"
                 : "中继：连接中…";
         _pinLabel.Text = "配对码 " + _app.Cfg.Pin + "　" + relayText;
+
+        // 地址/端口/配对码变化时重绘二维码（内容不变则复用，避免频繁编码）
+        var qrContent = NetInfo.BuildQrContent(_app.Cfg);
+        if (qrContent != _lastQrContent)
+        {
+            _lastQrContent = qrContent;
+            var old = _qrPic.Image;
+            _qrPic.Image = QrForm.RenderQr(qrContent, 328);
+            old?.Dispose();
+            _qrCaption.Text =
+                "📱 扫码连接\n用手机端语音伴侣扫描左侧二维码：\n自动填入电脑地址与配对码，一键连接。\n\n" + qrContent;
+        }
     }
 
     private void AppendLog(string line)
