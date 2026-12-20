@@ -186,6 +186,9 @@ class VoiceMateClient(private val context: Context) {
     /** 滚轮：正值向上。 */
     fun scroll(dy: Int) = send(Protocol.scroll(dy))
 
+    /** 相对位移（触控板相对移动模型）。 */
+    fun sendMouseRel(dx: Int, dy: Int) = send(Protocol.mouseRel(dx, dy))
+
     /** 断线/失败后按指数退避自动重连（1s→2s→4s→…→30s 封顶），与 PROTOCOL §2.3 一致。 */
     private fun scheduleReconnect() {
         if (intentional || lastUrl.isEmpty()) return
