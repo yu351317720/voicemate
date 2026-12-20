@@ -9,7 +9,7 @@
     <RootNamespace>VoiceMate.Pc</RootNamespace>
     <AssemblyName>VoiceMate.Pc</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
   </PropertyGroup>
 
   <ItemGroup>

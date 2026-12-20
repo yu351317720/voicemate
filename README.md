@@ -73,7 +73,8 @@ node relay-test.mjs              # 联调自检
 - [ ] 电脑端中继模式接入（`--relay` 参数，让验证码模式走通电脑端）
 - [ ] 控制键层、窗口面板、情境快捷栏（P2）
 - [ ] Android 系统级 HID 兜底模式（P3，补登录屏/UAC 盲区）
-- [ ] iOS 客户端（暂缓，Windows 无法测试）
+- [x] iOS 客户端源码（SwiftUI 全功能移植：连接/扫码/两菜单/手势触控区/窗口卡片/语音输入；待 Mac + Xcode 编译验证）
+- [x] **v0.2.0 release 安装包**：桌面端自包含单文件 exe + 安卓签名 release APK（见 GitHub Release 与 `release/` 目录、桌面副本）
 
 ## 已知环境注意事项
 
