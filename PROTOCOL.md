@@ -28,6 +28,7 @@
 | `{"t":"mouse_abs","fx":0.5,"fy":0.4}` | 绝对定位（镜像模式）：fx/fy ∈ 0..1，电脑端换算为屏幕像素坐标移动光标。 |
 | `{"t":"mouse_rel","dx":12,"dy":-3}` | 相对位移（触控板模式）：像素增量。单次 \|dx\|,\|dy\| ≤ 200，长滑动由手机端分段发送。 |
 | `{"t":"click","btn":"left","action":"a"}` | btn ∈ `left` `right` `middle`；action ∈ `down` `up` `double`（double = 快速 down/up ×2）。 |
+| `{"t":"click_hold","btn":"left"}` | 锁定按键心跳：手机端三键"点亮锁定"期间每 2s 发送一次，电脑端只刷新该键的防卡键计时、不注入任何输入。 |
 | `{"t":"scroll","dy":-120}` | 滚轮，正值向上。 |
 | `{"t":"inject_mode","mode":"m"}` | m ∈ `type`（默认，光标处键入）\| `clipboard`（剪贴板+Ctrl+V，特殊软件降级用）。 |
 | `{"t":"activate","exe":"notepad"}` | 把电脑端指定进程的主窗口带到前台（可省略 .exe）。电脑端回 `{"t":"activated","exe":...}` 或 `{"t":"activate_fail","exe":...}`。 |
@@ -35,6 +36,7 @@
 | `{"t":"list_windows"}` | 请求电脑端回推活动窗口列表（见下 `windows` 帧）。 |
 | `{"t":"activate_win","hwnd":123456}` | 切换到 `windows` 帧里的指定窗口：BringToFront + UIA 聚焦其第一个可编辑控件。回 `{"t":"activated","hwnd":...}` 或 `{"t":"activate_fail","hwnd":...}`。 |
 | `{"t":"minimize_win","hwnd":123456}` | 最小化该窗口（手机端对当前前台窗口"再按一次"触发）。回 `{"t":"minimized","hwnd":...}` 或 `{"t":"activate_fail","hwnd":...}`。 |
+| `{"t":"close_win","hwnd":123456}` | 礼貌关闭该窗口（PostMessage WM_CLOSE，不强制；有未保存内容的应用自行弹保存提示）。手机端卡片"左滑露出红色关闭标记"触发。回 `{"t":"closed","hwnd":...}` 或 `{"t":"close_fail","hwnd":...}`。 |
 
 ## 4. 电脑 → 手机
 
@@ -51,5 +53,5 @@
 - 坐标体系：电脑端使用 Windows 屏幕像素坐标（`GetCursorPos` 同源）；`fx/fy` 为相对屏幕宽高的比例，多屏时以**主屏**为基准（P2 扩展多屏）。
 - 文字注入默认 `type`：UTF-16 逐字符 `KEYEVENTF_UNICODE` 的 down/up 序列；目标程序为管理员权限时电脑端也需管理员运行，否则提示降级为 `clipboard`。
 - 长文本：单帧上限 64KB；超出由手机端分段发送（每段间隔 ≥30ms，避免按键队列溢出）。
-- 可靠性：所有注入消息电脑端按到达顺序执行；`click down` 与 `click up` 必须成对，电脑端对悬空的 down 在 5s 后自动补 up（防卡键）。
+- 可靠性：所有注入消息电脑端按到达顺序执行；`click down` 与 `click up` 必须成对，电脑端对悬空的 down 在 5s 后自动补 up（防卡键）。手机端"锁定按键"（点亮）与拖拽中会发 `click_hold` 心跳 / 持续移动消息续约计时，因此长时间按住不会被误杀；收到 `mouse_rel` / `scroll` 同样视为该 down 仍然活跃。
 - 安全：LAN 模式 PIN 配对后发长期 token；中继模式验证码 5 分钟刷新、仅用于握手，之后走同一 token 体系；可选端到端加密（P3）。

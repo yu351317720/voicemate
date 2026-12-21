@@ -1,17 +1,22 @@
 package cn.voicemate.android.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,17 +34,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.voicemate.android.AppModel
@@ -47,8 +57,10 @@ import cn.voicemate.android.net.ConnState
 import cn.voicemate.android.net.WinItem
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
-/** 程序控制页：电脑窗口列表（点选切换过去并聚焦其输入框）+ 语音文字输入发送。 */
+/** 程序控制页：电脑窗口列表（单击选中 / 双击切换 / 左滑关闭）+ 语音文字输入发送。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ProgramScreen(model: AppModel, modifier: Modifier = Modifier) {
     val state by model.client.state.collectAsState()
@@ -61,8 +73,11 @@ fun ProgramScreen(model: AppModel, modifier: Modifier = Modifier) {
     val pcName = (state as? ConnState.Connected)?.pcName ?: ""
     val viaRelay = (state as? ConnState.Connected)?.viaRelay == true
 
-    // 进入页面自动列出电脑窗口
+    // 进入页面自动列出电脑窗口；断线时清除选中态
     LaunchedEffect(Unit) { model.client.listWindows() }
+    LaunchedEffect(state) {
+        if (state !is ConnState.Connected) model.selectedHwnd = 0L
+    }
 
     Column(
         modifier = modifier
@@ -96,8 +111,13 @@ fun ProgramScreen(model: AppModel, modifier: Modifier = Modifier) {
             TextButton(onClick = { model.client.listWindows() }) { Text("↻ 刷新", fontSize = 12.sp) }
         }
         Spacer(Modifier.height(4.dp))
-        WindowList(wins, fg) { w ->
-            // 第一下 = 激活窗口并聚焦输入框；再按当前前台窗口 = 最小化
+        Text(
+            "单击选中 · 双击切到该窗口（当前窗口双击 = 最小化）· 向左滑 = 关闭",
+            fontSize = 11.sp, color = Color(0xFF64748B),
+        )
+        Spacer(Modifier.height(6.dp))
+        WindowList(wins, fg, model) { w ->
+            // 双击 = 激活窗口并聚焦输入框；当前前台窗口双击 = 最小化（单击只选中，保持排序不动）
             if (w.hwnd == fg) model.client.minimizeWin(w.hwnd) else model.client.activateWin(w.hwnd)
             scope.launch { delay(500); model.client.listWindows() }
         }
@@ -155,9 +175,15 @@ fun ProgramScreen(model: AppModel, modifier: Modifier = Modifier) {
     }
 }
 
-/** 窗口列表：卡片条目（彩色首字母头像 + 标题 + 进程名），点选切换/再按最小化；空时显示引导。 */
+/** 窗口列表：卡片条目（单击选中/双击切换/左滑露出关闭）；超过一屏时尾部渐隐 + 上滑指示条。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun WindowList(wins: List<WinItem>, fg: Long, onPick: (WinItem) -> Unit) {
+private fun WindowList(
+    wins: List<WinItem>,
+    fg: Long,
+    model: AppModel,
+    onDoublePick: (WinItem) -> Unit,
+) {
     if (wins.isEmpty()) {
         Box(
             modifier = Modifier
@@ -168,18 +194,104 @@ private fun WindowList(wins: List<WinItem>, fg: Long, onPick: (WinItem) -> Unit)
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                "点右上「↻ 刷新」列出电脑打开的窗口\n点窗口 = 切换并聚焦输入框；再按一次 = 最小化",
+                "点右上「↻ 刷新」列出电脑打开的窗口\n双击窗口 = 切换并聚焦输入框；左滑 = 关闭",
                 fontSize = 11.sp, color = Color(0xFF94A3B8),
                 textAlign = TextAlign.Center, lineHeight = 17.sp,
             )
         }
         return
     }
-    LazyColumn(
-        modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        items(wins) { w -> WindowCard(w, w.hwnd == fg, onPick) }
+    // 列表区可视高度约 4 个卡片：多出的收进滚动区，尾部渐隐 + 指示条提醒上滑
+    val listMaxHeight = 300.dp
+    Box(Modifier.fillMaxWidth().heightIn(max = listMaxHeight)) {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(wins) { w ->
+                SwipeCloseCard(w, fg, model, onDoublePick)
+            }
+        }
+        // 底部渐隐：暗示下面还有内容
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(34.dp)
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(Color(0x00F8FAFC), Color(0xFFF8FAFC)),
+                    ),
+                ),
+        )
+    }
+    // 明显的上滑指示条（只有列表真的超出一屏时才出现）
+    if (wins.size > 4) {
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "⌃ 下方还有 ${wins.size - 4} 个窗口 · 在此向上滑动查看",
+            fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color(0xFF4F46E5),
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(0xFFEEF2FF), RoundedCornerShape(999.dp))
+                .padding(vertical = 7.dp),
+        )
+    }
+}
+
+/** 单张窗口卡片：向左滑露出右侧红色「关闭」块（点击 = 关闭该窗口）。 */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SwipeCloseCard(
+    w: WinItem,
+    fg: Long,
+    model: AppModel,
+    onDoublePick: (WinItem) -> Unit,
+) {
+    val density = LocalDensity.current
+    val closeWidthPx = with(density) { 76.dp.toPx() }
+    var offX by remember(w.hwnd) { mutableFloatStateOf(0f) }
+    val scope = rememberCoroutineScope()
+
+    Box(Modifier.fillMaxWidth().clipToBounds()) {
+        // 右侧红色关闭块（卡片滑开后露出）
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .width(76.dp)
+                .fillMaxHeight()
+                .background(Color(0xFFDC2626), RoundedCornerShape(12.dp))
+                .clickable {
+                    model.client.closeWin(w.hwnd)
+                    scope.launch { delay(600); model.client.listWindows() }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("✕\n关闭", color = Color.White, fontSize = 12.sp,
+                fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, lineHeight = 16.sp)
+        }
+        // 卡片本体（可左滑）
+        Box(
+            Modifier
+                .offset { IntOffset(offX.roundToInt(), 0) }
+                .pointerInput(w.hwnd) {
+                    detectHorizontalDragGestures { _, drag ->
+                        offX = (offX + drag).coerceIn(-closeWidthPx, 0f)
+                    }
+                },
+        ) {
+            WindowCard(
+                w = w,
+                active = w.hwnd == fg,
+                selected = w.hwnd == model.selectedHwnd,
+                onSingleClick = {
+                    if (offX < -closeWidthPx / 4) offX = 0f // 露出关闭时先收起
+                    model.selectedHwnd = if (model.selectedHwnd == w.hwnd) 0L else w.hwnd
+                },
+                onDoublePick = { onDoublePick(w) },
+            )
+        }
     }
 }
 
@@ -188,8 +300,16 @@ private val AvatarPalette = listOf(
     0xFF10B981, 0xFF06B6D4, 0xFFF59E0B, 0xFF64748B,
 )
 
+/** 窗口卡片：绿色 = 电脑当前前台窗口；靛蓝描边 = 手机端选中（不改变电脑端任何状态）。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun WindowCard(w: WinItem, active: Boolean, onPick: (WinItem) -> Unit) {
+private fun WindowCard(
+    w: WinItem,
+    active: Boolean,
+    selected: Boolean,
+    onSingleClick: () -> Unit,
+    onDoublePick: () -> Unit,
+) {
     val hue = AvatarPalette[
         ((w.proc.hashCode() % AvatarPalette.size) + AvatarPalette.size) % AvatarPalette.size
     ]
@@ -198,13 +318,27 @@ private fun WindowCard(w: WinItem, active: Boolean, onPick: (WinItem) -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .shadow(2.dp, RoundedCornerShape(12.dp))
-            .background(if (active) Color(0xFFF0FDF4) else Color.White, RoundedCornerShape(12.dp))
-            .border(
-                if (active) 1.5.dp else 1.dp,
-                if (active) Color(0xFF86EFAC) else Color(0xFFE2E8F0),
+            .background(
+                when {
+                    active -> Color(0xFFF0FDF4)
+                    selected -> Color(0xFFEEF2FF)
+                    else -> Color.White
+                },
                 RoundedCornerShape(12.dp),
             )
-            .clickable { onPick(w) }
+            .border(
+                if (selected) 2.dp else if (active) 1.5.dp else 1.dp,
+                when {
+                    selected -> Color(0xFF4F46E5)
+                    active -> Color(0xFF86EFAC)
+                    else -> Color(0xFFE2E8F0)
+                },
+                RoundedCornerShape(12.dp),
+            )
+            .combinedClickable(
+                onClick = onSingleClick,
+                onDoubleClick = onDoublePick,
+            )
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -239,8 +373,18 @@ private fun WindowCard(w: WinItem, active: Boolean, onPick: (WinItem) -> Unit) {
                             .padding(horizontal = 5.dp, vertical = 1.dp),
                     )
                 }
+                if (selected) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "已选",
+                        fontSize = 9.sp, color = Color(0xFF4F46E5),
+                        modifier = Modifier
+                            .background(Color(0xFFE0E7FF), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                }
             }
         }
-        Text(if (active) "—" else "›", fontSize = if (active) 16.sp else 20.sp, color = Color(0xFFCBD5E1))
+        Text(if (selected) "✓" else "›", fontSize = 18.sp, color = if (selected) Color(0xFF4F46E5) else Color(0xFFCBD5E1))
     }
 }

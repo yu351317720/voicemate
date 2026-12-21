@@ -16,6 +16,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -54,6 +55,9 @@ class AppModel(context: Context) {
     val client = VoiceMateClient(context)
     val prefs = context.getSharedPreferences("voicemate", Context.MODE_PRIVATE)
     var tab by mutableIntStateOf(0)
+
+    /** 程序控制页选中的窗口 hwnd（0 = 无选中；切换菜单不丢失，重连/断开时清除）。 */
+    var selectedHwnd by mutableLongStateOf(0L)
 }
 
 class MainActivity : ComponentActivity() {

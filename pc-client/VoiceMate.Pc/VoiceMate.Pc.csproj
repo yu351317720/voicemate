@@ -9,8 +9,14 @@
     <RootNamespace>VoiceMate.Pc</RootNamespace>
     <AssemblyName>VoiceMate.Pc</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.2.0</Version>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <Version>0.3.0</Version>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 运行期加载（托盘/窗体），LogicalName 与 AppIcon.Load 中的流名一致 -->
+    <EmbeddedResource Include="app.ico" LogicalName="VoiceMate.Pc.app.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="ZXing.Net" Version="0.16.10" />

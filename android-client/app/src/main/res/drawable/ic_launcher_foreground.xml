@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VoiceMate 前景字形：白色麦克风 + 鼠标箭头（24 网格几何 ×2.9 居中，
+     与 design/app-icon.svg 同构；stroke round join 让箭头圆角化） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:translateX="13.2"
+        android:translateY="15.3"
+        android:scaleX="2.9"
+        android:scaleY="2.9">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="0.35"
+            android:strokeLineJoin="round"
+            android:pathData="M7.9,5.4 A2.6,2.6 0 0 1 13.1,5.4 L13.1,10.6 A2.6,2.6 0 0 1 7.9,10.6 Z
+                M4.5,10 A6,4.25 0 0 0 16.5,10 L14.1,10 A3.6,3.05 0 0 1 6.9,10 Z
+                M9.4,18.5 h2.2 v2.7 h-2.2 Z
+                M8.2,21.9 h4.6 a1,1 0 0 1 1,1 a1,1 0 0 1 -1,1 h-4.6 a1,1 0 0 1 -1,-1 a1,1 0 0 1 1,-1 Z
+                M17.9,13.6 L17.9,22.96 L20.06,20.8 L21.5,23.68 L22.58,22.6 L21.14,19.72 L23.66,19.72 Z" />
+    </group>
+</vector>

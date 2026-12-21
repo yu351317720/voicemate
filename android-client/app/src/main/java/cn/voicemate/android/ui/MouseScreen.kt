@@ -22,6 +22,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -63,12 +64,15 @@ private const val DOUBLE_TAP_MS = 260L
  *   单指滑动 = 相对移动电脑光标；
  *   单指点按 = 左键；快速双击 = 右键；双指点按 = 右键；双指滑动 = 滚轮；
  *   点按后第二下按住不放约 1s（震动提示）再滑动 = 按住左键拖拽 / 选中；
- * - 左/右/中键 + 清空按钮、灵敏度（缩放相对移动速度）；
+ * - 三键为锁定式（点亮 = 按住中，再点松开）：点亮后单指滑动 = 拖拽(左)/滚动(中)/框选(右)，
+ *   锁定期间点按族/双指手势被抑制防误触；
+ * - 灵敏度（缩放相对移动速度）；
  * - 底部语音转文本输入 + 发送。
  */
 @Composable
 fun MouseScreen(model: AppModel, modifier: Modifier = Modifier) {
     val cursor by model.client.cursor.collectAsState()
+    val held by model.client.heldButton.collectAsState()
     val view = LocalView.current
     val density = LocalDensity.current
     var sensitivity by remember { mutableFloatStateOf(model.prefs.getFloat("sens", 0.5f)) }
@@ -181,7 +185,8 @@ fun MouseScreen(model: AppModel, modifier: Modifier = Modifier) {
                                 delay(100)
                                 if (moved == lastMoved) stillTicks++ else stillTicks = 0
                                 lastMoved = moved
-                                if (stillTicks >= 10 && !longPressed) {
+                                if (stillTicks >= 10 && !longPressed && model.client.heldButton.value == null) {
+                                    // 锁定按键期间不触发（那 1s 提示的是"手势拖拽就绪"，会误导）
                                     longPressed = true
                                     view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                                 }
@@ -195,30 +200,35 @@ fun MouseScreen(model: AppModel, modifier: Modifier = Modifier) {
                                 maxPointers = maxOf(maxPointers, pointers)
 
                                 if (pointers == 0) {
-                                    // 全部抬起：没怎么动且非长按 → 点按族
+                                    // 全部抬起：没怎么动且非长按 → 点按族（锁定按键期间抑制，防误触）
                                     if (!dragging && moved <= slop && !longPressed) {
-                                        val now = System.currentTimeMillis()
-                                        when {
-                                            maxPointers >= 2 -> {
+                                        val latch = model.client.heldButton.value
+                                        if (latch != null) {
+                                            pendingLeft?.cancel(); lastTapUpAt = 0L
+                                        } else {
+                                            val now = System.currentTimeMillis()
+                                            when {
+                                                maxPointers >= 2 -> {
                             // 双指点按 = 右键
                             pendingLeft?.cancel(); lastTapUpAt = 0L
                             android.util.Log.d("VMGesture", "twofinger -> right")
                             model.client.click("right")
-                                            }
-                                            now - lastTapUpAt < DOUBLE_TAP_MS &&
-                                                pendingLeft?.isActive == true -> {
+                                                }
+                                                now - lastTapUpAt < DOUBLE_TAP_MS &&
+                                                    pendingLeft?.isActive == true -> {
                             // 快速双击 = 右键：取消第一下挂起的左键
                             pendingLeft?.cancel(); lastTapUpAt = 0L
                             android.util.Log.d("VMGesture", "doubletap -> right")
                             model.client.click("right")
-                                            }
-                                            else -> {
-                            lastTapUpAt = now
-                            pendingLeft = launch {
-                                delay(DOUBLE_TAP_MS)
-                                android.util.Log.d("VMGesture", "tap -> left")
-                                model.client.click("left")
-                            }
+                                                }
+                                                else -> {
+                                                    lastTapUpAt = now
+                                                    pendingLeft = launch {
+                                                        delay(DOUBLE_TAP_MS)
+                                                        android.util.Log.d("VMGesture", "tap -> left")
+                                                        model.client.click("left")
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -240,10 +250,20 @@ fun MouseScreen(model: AppModel, modifier: Modifier = Modifier) {
                                     }
                                 }
 
-                                if (pointers == 1 && moved > slop) {
+                                val latch = model.client.heldButton.value
+                                if (pointers == 1 && moved > slop && latch == "middle") {
+                                    // 中键锁定：单指滑动 = 滚轮（替代双指手势，方向语义一致）
+                                    longPressJob.cancel()
+                                    scrollAccum += dySum
+                                    if (abs(scrollAccum) >= 20f) {
+                                        model.client.scroll(scrollAccum.roundToInt() * 4)
+                                        scrollAccum = 0f
+                                    }
+                                } else if (pointers == 1 && moved > slop) {
                                     // 单指滑动：相对移动 —— 从电脑当前光标继续，
-                                    // 按下时不跳映射位置（不再"每次从中间开始"）
-                                    if (longPressed && !dragging) {
+                                    // 按下时不跳映射位置（不再"每次从中间开始"）。
+                                    // 锁定左/右键期间移动 = 按住拖拽/框选（键已按下，纯移动即可）。
+                                    if (latch == null && longPressed && !dragging) {
                                         model.client.clickAction("left", "down")
                                         dragging = true
                                         android.util.Log.d("VMGesture", "drag start (left down)")
@@ -258,8 +278,8 @@ fun MouseScreen(model: AppModel, modifier: Modifier = Modifier) {
                                         moveAccumX = 0f
                                         moveAccumY = 0f
                                     }
-                                } else if (pointers >= 2 && moved > slop) {
-                                    // 双指滑动：滚轮（自然方向，与手指移动同号）
+                                } else if (pointers >= 2 && moved > slop && latch == null) {
+                                    // 双指滑动：滚轮（自然方向，与手指移动同号）；锁定期间抑制
                                     longPressJob.cancel()
                                     if (n > 0) {
                                         scrollAccum += dySum / n
@@ -290,7 +310,7 @@ fun MouseScreen(model: AppModel, modifier: Modifier = Modifier) {
                         .background(Color(0xFF94A3B8), RoundedCornerShape(4.dp)),
                 )
                 Text(
-                    "滑动 = 移动光标\n点按 = 左键 · 快速双击 = 右键\n第二下按住 1 秒再滑 = 拖拽\n双指滑动 = 滚动",
+                    "滑动 = 移动 · 点按 = 左键 · 双击 = 右键\n双指滑动 = 滚动 · 按住1秒再滑 = 拖拽\n点亮左/中/右键再滑动：\n拖拽 / 滚动 / 框选（再点熄灭）",
                     fontSize = 10.sp, color = Color(0xFF64748B),
                     lineHeight = 15.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     modifier = Modifier.padding(bottom = 16.dp),
@@ -300,12 +320,25 @@ fun MouseScreen(model: AppModel, modifier: Modifier = Modifier) {
 
         Spacer(Modifier.height(10.dp))
 
+        // 三键锁定式：点亮 = 该键按住中（触控板滑动 = 拖拽/滚动/框选），再点松开
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("左键" to "left", "右键" to "right", "中键" to "middle").forEach { (label, btn) ->
-                OutlinedButton(
-                    onClick = { model.client.click(btn) },
-                    modifier = Modifier.weight(1f),
-                ) { Text(label, fontSize = 13.sp) }
+            listOf("左键" to "left", "中键" to "middle", "右键" to "right").forEach { (label, btn) ->
+                val on = held == btn
+                if (on) {
+                    Button(
+                        onClick = { model.client.toggleLatch(btn) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF4F46E5),
+                            contentColor = Color.White,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    ) { Text("$label ·按住", fontSize = 13.sp) }
+                } else {
+                    OutlinedButton(
+                        onClick = { model.client.toggleLatch(btn) },
+                        modifier = Modifier.weight(1f),
+                    ) { Text(label, fontSize = 13.sp) }
+                }
             }
         }
 

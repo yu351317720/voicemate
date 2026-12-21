@@ -29,6 +29,10 @@ object Protocol {
     fun click(btn: String, action: String): String =
         JSONObject().put("t", "click").put("btn", btn).put("action", action).toString()
 
+    /** 锁定按键心跳：只续约电脑端防卡键计时，不注入输入。 */
+    fun clickHold(btn: String): String =
+        JSONObject().put("t", "click_hold").put("btn", btn).toString()
+
     fun scroll(dy: Int): String =
         JSONObject().put("t", "scroll").put("dy", dy).toString()
 
@@ -43,6 +47,9 @@ object Protocol {
 
     fun minimizeWin(hwnd: Long): String =
         JSONObject().put("t", "minimize_win").put("hwnd", hwnd).toString()
+
+    fun closeWin(hwnd: Long): String =
+        JSONObject().put("t", "close_win").put("hwnd", hwnd).toString()
 
     fun parse(json: String): JSONObject? = try {
         JSONObject(json)

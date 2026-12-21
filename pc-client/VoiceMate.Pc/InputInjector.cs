@@ -168,7 +168,7 @@ public static class InputInjector
         {
             case "down":
                 Send(Mouse(down));
-                TrackPendingDown(btn);
+                TouchPendingDown(btn);
                 break;
             case "up":
                 Send(Mouse(up));
@@ -182,10 +182,18 @@ public static class InputInjector
 
     private static readonly Dictionary<string, DateTime> PendingDown = new();
 
-    private static void TrackPendingDown(string btn) => PendingDown[btn] = DateTime.UtcNow;
+    /// <summary>登记/刷新某键的按下时间（click_hold 心跳也走这里），防卡键计时据此判断。</summary>
+    public static void TouchPendingDown(string btn) => PendingDown[btn] = DateTime.UtcNow;
     private static void ClearPendingDown(string btn) => PendingDown.Remove(btn);
 
-    /// <summary>悬空的 down 超过 5s 自动补 up，防卡键。由会话的心跳循环调用。</summary>
+    /// <summary>仍有移动/滚轮输入到达说明拖拽是活的：刷新所有悬空 down 的计时。</summary>
+    public static void RefreshPendingDowns()
+    {
+        foreach (var btn in PendingDown.Keys.ToList()) PendingDown[btn] = DateTime.UtcNow;
+    }
+
+    /// <summary>悬空的 down 超过 5s 自动补 up，防卡键。由会话的心跳循环调用；
+    /// 手机端锁定按键（点亮）期间每 2s 发 click_hold 心跳续约，不会被误杀。</summary>
     public static void FlushStaleDowns()
     {
         foreach (var (btn, at) in PendingDown.ToList())
