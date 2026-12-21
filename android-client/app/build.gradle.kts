@@ -12,8 +12,8 @@ android {
         applicationId = "cn.voicemate.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3"
+        versionCode = 4
+        versionName = "0.3.1"
     }
 
     // release 安装包签名：沿用 debug keystore（个人应用；换正式证书时替换此处即可）
