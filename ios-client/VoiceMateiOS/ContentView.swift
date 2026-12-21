@@ -562,34 +562,46 @@ struct ProgramView: View {
                 }
                 .padding(.top, 16)
 
-                Text("单击选中 · 双击切到该窗口（当前窗口双击 = 最小化）· 向左滑 = 关闭")
+                Text("单击 = 选中并切到该窗口 · 双击当前窗口 = 最小化 · 向左滑 = 关闭")
                     .font(.system(size: 11)).foregroundStyle(VMGray)
                     .padding(.top, 4)
 
                 if model.client.windows.isEmpty {
-                    Text("点右上「↻ 刷新」列出电脑打开的窗口\n双击窗口 = 切换并聚焦输入框；左滑 = 关闭")
+                    Text("点右上「↻ 刷新」列出电脑打开的窗口\n单击 = 切到该窗口；左滑 = 关闭")
                         .font(.system(size: 11)).foregroundStyle(VMGray)
                         .frame(maxWidth: .infinity)
                         .padding(14)
                         .background(Color(red: 0.973, green: 0.98, blue: 0.988), in: RoundedRectangle(cornerRadius: 12))
                 } else {
-                    VStack(spacing: 8) {
-                        ForEach(model.client.windows) { w in
-                            SwipeCloseCard(w: w, model: model, palette: avatarPalette,
-                                           revealed: revealed == w.hwnd,
-                                           onReveal: { revealed = revealed == w.hwnd ? 0 : w.hwnd },
-                                           onDoublePick: { pick(w) })
+                    // 窗口列表外框：内部约 4 张卡片一屏，框内最下方两个向上箭头提示可继续上滑
+                    VStack(spacing: 0) {
+                        ScrollView {
+                            VStack(spacing: 8) {
+                                ForEach(model.client.windows) { w in
+                                    SwipeCloseCard(w: w, model: model, palette: avatarPalette,
+                                                   revealed: revealed == w.hwnd,
+                                                   onReveal: { revealed = revealed == w.hwnd ? 0 : w.hwnd },
+                                                   onSinglePick: { pick(w) },
+                                                   onDoublePick: { doublePick(w) })
+                                }
+                            }
+                            .padding(8)
                         }
-                    }
-                    // 明显的上滑指示条（超过一屏时）
-                    if model.client.windows.count > 4 {
-                        Text("⌃ 下方还有 \(model.client.windows.count - 4) 个窗口 · 在此向上滑动查看")
-                            .font(.system(size: 12, weight: .medium)).foregroundStyle(VMIndigo)
+                        .frame(height: 4 * 62 + 3 * 8 + 16)
+                        if model.client.windows.count > 4 {
+                            Rectangle().fill(VMBorder).frame(height: 1)
+                            HStack(spacing: 10) {
+                                Text("↑").font(.system(size: 17, weight: .bold)).foregroundStyle(VMIndigo)
+                                Text("↑").font(.system(size: 17, weight: .bold)).foregroundStyle(VMIndigo)
+                            }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 7)
-                            .background(Color(red: 0.933, green: 0.949, blue: 1), in: Capsule())
-                            .padding(.top, 6)
+                            .background(Color(red: 0.945, green: 0.961, blue: 0.976))
+                        }
                     }
+                    .background(Color(red: 0.973, green: 0.98, blue: 0.988))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(VMBorder, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
                 }
 
                 sectionHeader("语音输入") { EmptyView() }.padding(.top, 18)
@@ -626,8 +638,15 @@ struct ProgramView: View {
         return ""
     }
 
-    /// 双击 = 激活并聚焦输入框；当前前台窗口双击 = 最小化；随后刷新列表（单击只选中，排序不动）。
+    /// 单击 = 选中 + 电脑端激活置顶（列表排序保持不变）。
     private func pick(_ w: WinItem) {
+        model.selectedHwnd = w.hwnd
+        model.client.activateWin(w.hwnd)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.client.listWindows() }
+    }
+
+    /// 双击：当前前台窗口 = 最小化；其他窗口 = 同样切过去。
+    private func doublePick(_ w: WinItem) {
         if w.hwnd == model.client.foregroundHwnd { model.client.minimizeWin(w.hwnd) }
         else { model.client.activateWin(w.hwnd) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { model.client.listWindows() }
@@ -663,6 +682,7 @@ struct SwipeCloseCard: View {
     let palette: [Color]
     let revealed: Bool
     let onReveal: () -> Void
+    let onSinglePick: () -> Void
     let onDoublePick: () -> Void
     @State private var dragOffset: CGFloat = 0
 
@@ -675,7 +695,7 @@ struct SwipeCloseCard: View {
 
     var body: some View {
         ZStack {
-            // 右侧红色关闭块（滑开后露出）
+            // 右侧红色关闭块：与卡片等高；左侧直角（竖直分割线）、右侧圆角
             Button {
                 model.client.closeWin(w.hwnd)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { model.client.listWindows() }
@@ -688,18 +708,20 @@ struct SwipeCloseCard: View {
                 .frame(width: closeWidth)
                 .frame(maxHeight: .infinity)
                 .background(Color(red: 0.863, green: 0.149, blue: 0.149),
-                            in: RoundedRectangle(cornerRadius: 12))
+                            in: UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0,
+                                                       bottomTrailingRadius: 12, topTrailingRadius: 12))
             }
             .buttonStyle(.plain)
 
             WindowCard(w: w,
                        active: w.hwnd == model.client.foregroundHwnd,
                        selected: w.hwnd == model.selectedHwnd,
+                       swiped: visualOffset < -1,
                        palette: palette,
                        onSingleClick: {
-                           // 露出关闭时先收起；否则切换选中
+                           // 露出关闭时先收起；否则选中并切到该窗口
                            if revealed { onReveal() }
-                           else { model.selectedHwnd = model.selectedHwnd == w.hwnd ? 0 : w.hwnd }
+                           else { onSinglePick() }
                        },
                        onDoublePick: onDoublePick)
                 .offset(x: visualOffset)
@@ -717,9 +739,9 @@ struct SwipeCloseCard: View {
                             if open != revealed {
                                 onReveal()          // 开/关关闭块
                             } else if g.translation.width < 4 && abs(g.translation.height) < 4 {
-                                // 极小位移视为点按：露出态收起，否则切换选中
+                                // 极小位移视为点按：露出态收起，否则选中并切到该窗口
                                 if revealed { onReveal() }
-                                else { model.selectedHwnd = model.selectedHwnd == w.hwnd ? 0 : w.hwnd }
+                                else { onSinglePick() }
                             }
                         }
                 )
@@ -729,11 +751,12 @@ struct SwipeCloseCard: View {
     }
 }
 
-/// 窗口卡片：绿色 = 电脑当前前台窗口；靛蓝描边 = 手机端选中（不改变电脑端任何状态）。
+/// 窗口卡片：绿色 = 电脑当前前台窗口；靛蓝描边 = 手机端选中。滑出关闭时右侧切直角。
 struct WindowCard: View {
     let w: WinItem
     let active: Bool
     let selected: Bool
+    var swiped: Bool = false
     let palette: [Color]
     let onSingleClick: () -> Void
     let onDoublePick: () -> Void
@@ -776,9 +799,16 @@ struct WindowCard: View {
         .background(
             selected ? Color(red: 0.933, green: 0.949, blue: 1)
                     : (active ? Color(red: 0.941, green: 0.992, blue: 0.965) : .white),
-            in: RoundedRectangle(cornerRadius: 12))
+            // 滑出时右侧切直角，与红色关闭块形成竖直分割线
+            in: swiped
+                ? UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 12,
+                                         bottomTrailingRadius: 0, topTrailingRadius: 0)
+                : RoundedRectangle(cornerRadius: 12))
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
+            (swiped
+             ? UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 12,
+                                      bottomTrailingRadius: 0, topTrailingRadius: 0)
+             : RoundedRectangle(cornerRadius: 12))
                 .stroke(selected ? VMIndigo
                         : (active ? Color(red: 0.525, green: 0.937, blue: 0.682) : VMBorder),
                         lineWidth: selected ? 2 : (active ? 1.5 : 1))
