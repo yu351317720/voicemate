@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- VoiceMate 应用图标 · canonical 设计参考（make_icon.py 与安卓矢量同构） -->
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7C6CF8"/>
+      <stop offset="0.5" stop-color="#4F46E5"/>
+      <stop offset="1" stop-color="#7C3AED"/>
+    </linearGradient>
+    <linearGradient id="hl" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="120" fill="url(#g)"/>
+  <rect width="512" height="179" fill="url(#hl)"/>
+  <g transform="translate(-11.52,2.35) scale(19)" fill="#FFFFFF"
+     stroke="#FFFFFF" stroke-width="0.35" stroke-linejoin="round">
+    <!-- 麦克风胶囊（y 2.8..13.2，修长比例） -->
+    <path d="M7.9,5.4 A2.6,2.6 0 0 1 13.1,5.4 L13.1,10.6 A2.6,2.6 0 0 1 7.9,10.6 Z"/>
+    <!-- 托架（下半椭圆带） -->
+    <path d="M4.5,10 A6,4.25 0 0 0 16.5,10 L14.1,10 A3.6,3.05 0 0 1 6.9,10 Z"/>
+    <!-- 支柱 -->
+    <path d="M9.4,18.5 h2.2 v2.7 h-2.2 Z"/>
+    <!-- 底座 -->
+    <path d="M8.2,21.9 h4.6 a1,1 0 0 1 1,1 a1,1 0 0 1 -1,1 h-4.6 a1,1 0 0 1 -1,-1 a1,1 0 0 1 1,-1 Z"/>
+    <!-- 鼠标箭头（右下角，圆角风格与麦克风统一） -->
+    <path d="M17.9,13.6 L17.9,22.96 L20.06,20.8 L21.5,23.68 L22.58,22.6 L21.14,19.72 L23.66,19.72 Z"/>
+  </g>
+</svg>

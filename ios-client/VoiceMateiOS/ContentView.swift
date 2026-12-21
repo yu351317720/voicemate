@@ -293,7 +293,7 @@ struct MouseView: View {
                 StatusRow(model: model, title: "鼠标控制")
                 MirrorBox(cursor: model.client.cursor)
                     .frame(height: 84)
-                TouchpadPad(client: model.client)
+                TouchpadPad(client: model.client, held: model.client.heldButton)
                     .frame(width: 190, height: 218)
                     .frame(maxWidth: .infinity)
                     .background(
@@ -302,11 +302,16 @@ struct MouseView: View {
                                        startPoint: .top, endPoint: .bottom),
                         in: Capsule())
                     .overlay(Capsule().strokeBorder(VMBorder, lineWidth: 1.5))
+                // 三键锁定式：点亮 = 该键按住中（触控板滑动 = 拖拽/滚动/框选），再点松开
                 HStack(spacing: 8) {
-                    ForEach([("左键", "left"), ("右键", "right"), ("中键", "middle")], id: \.1) { item in
-                        Button(item.0) { model.client.click(item.1) }
-                            .buttonStyle(.bordered)
-                            .frame(maxWidth: .infinity)
+                    ForEach([("左键", "left"), ("中键", "middle"), ("右键", "right")], id: \.1) { item in
+                        Button(model.client.heldButton == item.1 ? "\(item.0) ·按住" : item.0) {
+                            model.client.toggleLatch(item.1)
+                        }
+                        .buttonStyle(model.client.heldButton == item.1
+                            ? AnyButtonStyle(.borderedProminent)
+                            : AnyButtonStyle(.bordered))
+                        .frame(maxWidth: .infinity)
                     }
                 }
                 HStack {
@@ -377,15 +382,23 @@ struct MirrorBox: View {
 // MARK: - 鼠标形触控区（手势状态机，与安卓端 MouseScreen 同一套语义）
 //   单指滑动 = 相对移动光标；点按 = 左键；快速双击 = 右键；双指点按 = 右键；
 //   双指滑动 = 滚轮；按住满 1s（震动）再滑 = 按住左键拖拽选中。
+//   三键锁定（点亮）期间：单指滑动 = 拖拽(左)/滚动(中)/框选(右)，点按族被抑制防误触。
 
 struct TouchpadPad: UIViewRepresentable {
     let client: VoiceMateClient
+    let held: String?
+
     func makeUIView(context: Context) -> PadUIView { PadUIView() }
-    func updateUIView(_ uiView: PadUIView, context: Context) { uiView.client = client }
+    func updateUIView(_ uiView: PadUIView, context: Context) {
+        uiView.client = client
+        uiView.heldMode = held
+    }
 }
 
 final class PadUIView: UIView {
     weak var client: VoiceMateClient?
+    /// 锁定（点亮）中的键："left"/"middle"/"right"，nil = 正常手势模式。
+    var heldMode: String? = nil
 
     private var prevPos: [UITouch: CGPoint] = [:]
     private var pointers = 0
@@ -424,7 +437,7 @@ final class PadUIView: UIView {
             scrollAccum = 0; moveAccumX = 0; moveAccumY = 0
             maxPointers = 1
             stillTicks = 0; stillMoved = moved
-            tickWatchdog()
+            if heldMode == nil { tickWatchdog() } // 锁定期间不提示"手势拖拽就绪"
         }
     }
 
@@ -442,10 +455,18 @@ final class PadUIView: UIView {
             }
             prevPos[t] = p
         }
-        if pointers == 1 && moved > slop {
-            // 单指滑动：相对移动；长按就绪后再滑 = 按下左键进入拖拽
+        if pointers == 1 && moved > slop && heldMode == "middle" {
+            // 中键锁定：单指滑动 = 滚轮（替代双指手势，方向语义一致）
+            watchdog?.cancel(); watchdog = nil
+            scrollAccum += dySum
+            if abs(scrollAccum) >= 20 {
+                client?.scroll(clamp(Int(scrollAccum * 4)))
+                scrollAccum = 0
+            }
+        } else if pointers == 1 && moved > slop {
+            // 单指滑动：相对移动。锁定左/右键期间移动 = 按住拖拽/框选（键已按下，纯移动即可）。
             let (sx, sy) = scales()
-            if longPressed && !dragging {
+            if heldMode == nil && longPressed && !dragging {
                 client?.clickAction("left", "down")
                 dragging = true
             }
@@ -455,8 +476,8 @@ final class PadUIView: UIView {
                 client?.sendMouseRel(clamp(Int(moveAccumX)), clamp(Int(moveAccumY)))
                 moveAccumX = 0; moveAccumY = 0
             }
-        } else if pointers >= 2 && moved > slop {
-            // 双指滑动：滚轮（自然方向，与手指移动同号）
+        } else if pointers >= 2 && moved > slop && heldMode == nil {
+            // 双指滑动：滚轮（自然方向，与手指移动同号）；锁定期间抑制
             watchdog?.cancel(); watchdog = nil
             if n > 0 {
                 scrollAccum += dySum / CGFloat(n)
@@ -482,6 +503,7 @@ final class PadUIView: UIView {
             return
         }
         guard moved <= slop, !longPressed else { return }
+        if heldMode != nil { return } // 锁定按键期间抑制点按族（防误触）
         // 点按族：单指=左键（去抖等待双击）；快速双击/双指=右键
         let now = Date()
         if maxPointers >= 2 {
@@ -513,12 +535,14 @@ final class PadUIView: UIView {
     private func clamp(_ v: Int) -> Int { min(max(v, -200), 200) }
 }
 
-// MARK: - 程序控制页：窗口卡片列表（再按=最小化）+ 语音输入
+// MARK: - 程序控制页：窗口卡片列表（单击选中/双击切换/左滑关闭）+ 语音输入
 
 struct ProgramView: View {
     @ObservedObject var model: AppModel
     @State private var text = ""
     @State private var flash = false
+    /// 左滑露出关闭块的窗口 hwnd（0 = 无）
+    @State private var revealed: Int64 = 0
 
     private var avatarPalette: [Color] {
         [Color(red: 0.231, green: 0.51, blue: 0.965), Color(red: 0.545, green: 0.361, blue: 0.965),
@@ -538,8 +562,12 @@ struct ProgramView: View {
                 }
                 .padding(.top, 16)
 
+                Text("单击选中 · 双击切到该窗口（当前窗口双击 = 最小化）· 向左滑 = 关闭")
+                    .font(.system(size: 11)).foregroundStyle(VMGray)
+                    .padding(.top, 4)
+
                 if model.client.windows.isEmpty {
-                    Text("点右上「↻ 刷新」列出电脑打开的窗口\n点窗口 = 切换并聚焦输入框；再按一次 = 最小化")
+                    Text("点右上「↻ 刷新」列出电脑打开的窗口\n双击窗口 = 切换并聚焦输入框；左滑 = 关闭")
                         .font(.system(size: 11)).foregroundStyle(VMGray)
                         .frame(maxWidth: .infinity)
                         .padding(14)
@@ -547,11 +575,20 @@ struct ProgramView: View {
                 } else {
                     VStack(spacing: 8) {
                         ForEach(model.client.windows) { w in
-                            WindowCard(w: w, active: w.hwnd == model.client.foregroundHwnd,
-                                       palette: avatarPalette) {
-                                pick(w)
-                            }
+                            SwipeCloseCard(w: w, model: model, palette: avatarPalette,
+                                           revealed: revealed == w.hwnd,
+                                           onReveal: { revealed = revealed == w.hwnd ? 0 : w.hwnd },
+                                           onDoublePick: { pick(w) })
                         }
+                    }
+                    // 明显的上滑指示条（超过一屏时）
+                    if model.client.windows.count > 4 {
+                        Text("⌃ 下方还有 \(model.client.windows.count - 4) 个窗口 · 在此向上滑动查看")
+                            .font(.system(size: 12, weight: .medium)).foregroundStyle(VMIndigo)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                            .background(Color(red: 0.933, green: 0.949, blue: 1), in: Capsule())
+                            .padding(.top, 6)
                     }
                 }
 
@@ -577,6 +614,9 @@ struct ProgramView: View {
             .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 16)
         }
         .onAppear { model.client.listWindows() }
+        .onChange(of: model.client.state) { _ in
+            if case .connected = model.client.state { } else { model.selectedHwnd = 0 }
+        }
     }
 
     private var statusTitle: String {
@@ -586,7 +626,7 @@ struct ProgramView: View {
         return ""
     }
 
-    /// 第一下 = 激活并聚焦输入框；再按当前前台窗口 = 最小化；随后刷新列表。
+    /// 双击 = 激活并聚焦输入框；当前前台窗口双击 = 最小化；随后刷新列表（单击只选中，排序不动）。
     private func pick(_ w: WinItem) {
         if w.hwnd == model.client.foregroundHwnd { model.client.minimizeWin(w.hwnd) }
         else { model.client.activateWin(w.hwnd) }
@@ -616,48 +656,139 @@ struct ProgramView: View {
     }
 }
 
+/// 单张窗口卡片：向左滑露出右侧红色「关闭」块（点击 = 关闭该窗口）。
+struct SwipeCloseCard: View {
+    let w: WinItem
+    @ObservedObject var model: AppModel
+    let palette: [Color]
+    let revealed: Bool
+    let onReveal: () -> Void
+    let onDoublePick: () -> Void
+    @State private var dragOffset: CGFloat = 0
+
+    private let closeWidth: CGFloat = 76
+
+    private var visualOffset: CGFloat {
+        if revealed { return dragOffset == 0 ? -closeWidth : -closeWidth + dragOffset }
+        return dragOffset
+    }
+
+    var body: some View {
+        ZStack {
+            // 右侧红色关闭块（滑开后露出）
+            Button {
+                model.client.closeWin(w.hwnd)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { model.client.listWindows() }
+            } label: {
+                VStack(spacing: 2) {
+                    Text("✕").font(.system(size: 14, weight: .medium))
+                    Text("关闭").font(.system(size: 11, weight: .medium))
+                }
+                .foregroundStyle(.white)
+                .frame(width: closeWidth)
+                .frame(maxHeight: .infinity)
+                .background(Color(red: 0.863, green: 0.149, blue: 0.149),
+                            in: RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+
+            WindowCard(w: w,
+                       active: w.hwnd == model.client.foregroundHwnd,
+                       selected: w.hwnd == model.selectedHwnd,
+                       palette: palette,
+                       onSingleClick: {
+                           // 露出关闭时先收起；否则切换选中
+                           if revealed { onReveal() }
+                           else { model.selectedHwnd = model.selectedHwnd == w.hwnd ? 0 : w.hwnd }
+                       },
+                       onDoublePick: onDoublePick)
+                .offset(x: visualOffset)
+                .gesture(
+                    DragGesture(minimumDistance: 12)
+                        .onChanged { g in
+                            let base: CGFloat = revealed ? -closeWidth : 0
+                            dragOffset = min(0, max(-closeWidth, base + g.translation.width)) - base
+                        }
+                        .onEnded { g in
+                            let base: CGFloat = revealed ? -closeWidth : 0
+                            let final = base + dragOffset
+                            let open = final < -closeWidth / 3
+                            dragOffset = 0
+                            if open != revealed {
+                                onReveal()          // 开/关关闭块
+                            } else if g.translation.width < 4 && abs(g.translation.height) < 4 {
+                                // 极小位移视为点按：露出态收起，否则切换选中
+                                if revealed { onReveal() }
+                                else { model.selectedHwnd = model.selectedHwnd == w.hwnd ? 0 : w.hwnd }
+                            }
+                        }
+                )
+        }
+        .clipped()
+        .animation(.spring(response: 0.25), value: visualOffset)
+    }
+}
+
+/// 窗口卡片：绿色 = 电脑当前前台窗口；靛蓝描边 = 手机端选中（不改变电脑端任何状态）。
 struct WindowCard: View {
     let w: WinItem
     let active: Bool
+    let selected: Bool
     let palette: [Color]
-    let onPick: () -> Void
+    let onSingleClick: () -> Void
+    let onDoublePick: () -> Void
 
     var body: some View {
-        Button(action: onPick) {
-            HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10).fill(avatarColor)
-                    Text(letter).foregroundStyle(.white).font(.system(size: 16, weight: .bold))
-                }
-                .frame(width: 38, height: 38)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(w.title.isEmpty ? w.proc : w.title)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Color(red: 0.118, green: 0.161, blue: 0.231))
-                        .lineLimit(1)
-                    HStack(spacing: 6) {
-                        Text(w.proc.isEmpty ? "窗口" : w.proc)
-                            .font(.system(size: 10)).foregroundStyle(VMGray).lineLimit(1)
-                        if active {
-                            Text("当前")
-                                .font(.system(size: 9)).foregroundStyle(VMGreen)
-                                .padding(.horizontal, 5).padding(.vertical, 1)
-                                .background(Color(red: 0.82, green: 0.98, blue: 0.92), in: RoundedRectangle(cornerRadius: 4))
-                        }
+        let card = HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10).fill(avatarColor)
+                Text(letter).foregroundStyle(.white).font(.system(size: 16, weight: .bold))
+            }
+            .frame(width: 38, height: 38)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(w.title.isEmpty ? w.proc : w.title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color(red: 0.118, green: 0.161, blue: 0.231))
+                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(w.proc.isEmpty ? "窗口" : w.proc)
+                        .font(.system(size: 10)).foregroundStyle(VMGray).lineLimit(1)
+                    if active {
+                        Text("当前")
+                            .font(.system(size: 9)).foregroundStyle(VMGreen)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Color(red: 0.82, green: 0.98, blue: 0.92), in: RoundedRectangle(cornerRadius: 4))
+                    }
+                    if selected {
+                        Text("已选")
+                            .font(.system(size: 9)).foregroundStyle(VMIndigo)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Color(red: 0.878, green: 0.906, blue: 1), in: RoundedRectangle(cornerRadius: 4))
                     }
                 }
-                Spacer()
-                Text(active ? "—" : "›").font(.system(size: active ? 16 : 20)).foregroundStyle(Color(red: 0.796, green: 0.835, blue: 0.882))
             }
-            .padding(.horizontal, 12).padding(.vertical, 10)
-            .background(active ? Color(red: 0.941, green: 0.992, blue: 0.965) : .white, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(active ? Color(red: 0.525, green: 0.937, blue: 0.682) : VMBorder, lineWidth: active ? 1.5 : 1)
-            )
-            .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
+            Spacer()
+            Text(selected ? "✓" : "›")
+                .font(.system(size: 18))
+                .foregroundStyle(selected ? VMIndigo : Color(red: 0.796, green: 0.835, blue: 0.882))
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .background(
+            selected ? Color(red: 0.933, green: 0.949, blue: 1)
+                    : (active ? Color(red: 0.941, green: 0.992, blue: 0.965) : .white),
+            in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(selected ? VMIndigo
+                        : (active ? Color(red: 0.525, green: 0.937, blue: 0.682) : VMBorder),
+                        lineWidth: selected ? 2 : (active ? 1.5 : 1))
+        )
+        .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
+
+        // 单击选中 + 双击切换（SwiftUI 组合：onTapGesture 一次/两次可并存）
+        return card
+            .onTapGesture(count: 2) { onDoublePick() }
+            .onTapGesture(count: 1) { onSingleClick() }
     }
 
     private var avatarColor: Color {

@@ -3,6 +3,7 @@ package cn.voicemate.android.net
 import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,6 +53,10 @@ class VoiceMateClient(private val context: Context) {
 
     /** 电脑端当前前台窗口 hwnd：点选高亮 + "再按一次=最小化"判定。 */
     val foregroundHwnd = MutableStateFlow(0L)
+
+    /** 锁定（点亮）中的鼠标键："left"/"middle"/"right"，null = 无。切换标签页不丢失。 */
+    val heldButton = MutableStateFlow<String?>(null)
+    private var holdJob: Job? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var lastUrl: String = ""
@@ -140,6 +145,7 @@ class VoiceMateClient(private val context: Context) {
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 d("onFailure: $t")
                 pendingSocket = null
+                clearHeld()
                 state.value = ConnState.Failed(t.message ?: "连接失败")
                 scheduleReconnect()
             }
@@ -147,6 +153,7 @@ class VoiceMateClient(private val context: Context) {
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 d("onClosed code=$code reason=$reason")
                 pendingSocket = null
+                clearHeld()
                 state.value = ConnState.Disconnected
                 scheduleReconnect()
             }
@@ -180,6 +187,9 @@ class VoiceMateClient(private val context: Context) {
     /** 最小化指定窗口（程序控制页再按一次当前窗口）。 */
     fun minimizeWin(hwnd: Long) = send(Protocol.minimizeWin(hwnd))
 
+    /** 关闭指定窗口（卡片左滑露出红色关闭标记后点击；电脑端 WM_CLOSE 礼貌关闭）。 */
+    fun closeWin(hwnd: Long) = send(Protocol.closeWin(hwnd))
+
     /** 功能键（发送键空输入 = 回车）。 */
     fun sendKey(k: String) = send(Protocol.key(k))
 
@@ -192,6 +202,45 @@ class VoiceMateClient(private val context: Context) {
 
     /** 单独按下/抬起鼠标键（触控板长按拖拽：down … up 之间移动光标）。 */
     fun clickAction(btn: String, action: String) = send(Protocol.click(btn, action))
+
+    /**
+     * 三键锁定：点一下 = 按下并点亮（每 2s 发 click_hold 心跳，防电脑端 5s 防卡键误释放）；
+     * 再点同一键 = 抬起熄灭；点亮期间触控板滑动 = 拖拽(左)/滚动(中)/框选(右)。
+     */
+    fun toggleLatch(btn: String) {
+        val cur = heldButton.value
+        when {
+            cur == btn -> { // 再点 = 松开
+                clickAction(btn, "up")
+                holdJob?.cancel()
+                heldButton.value = null
+            }
+            else -> { // 新锁定（可能之前锁了别的键：先松开旧键）
+                if (cur != null) clickAction(cur, "up")
+                clickAction(btn, "down")
+                heldButton.value = btn
+                startHoldHeartbeat(btn)
+            }
+        }
+    }
+
+    private fun startHoldHeartbeat(btn: String) {
+        holdJob?.cancel()
+        holdJob = scope.launch {
+            while (heldButton.value == btn) {
+                delay(2000)
+                if (heldButton.value != btn) break
+                send(Protocol.clickHold(btn))
+            }
+        }
+    }
+
+    /** 断开/断线时熄灭锁定态（电脑端会在会话心跳里自动补 up）。 */
+    private fun clearHeld() {
+        holdJob?.cancel()
+        holdJob = null
+        heldButton.value = null
+    }
 
     /** 滚轮：正值向上。 */
     fun scroll(dy: Int) = send(Protocol.scroll(dy))
@@ -219,6 +268,7 @@ class VoiceMateClient(private val context: Context) {
         intentional = true
         socket?.close(1000, null)
         socket = null
+        clearHeld()
         state.value = ConnState.Disconnected
     }
 }

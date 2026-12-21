@@ -32,7 +32,7 @@ public class TrayController : IDisposable
 
         _icon = new NotifyIcon
         {
-            Icon = SystemIcons.Application,
+            Icon = AppIcon.Load(),
             Text = "VoiceMate",
             Visible = true,
             ContextMenuStrip = _menu,
@@ -112,6 +112,7 @@ public class StatusForm : Form
     {
         _app = app;
         Text = "VoiceMate · 连接面板";
+        Icon = AppIcon.Load();
         Width = 560;
         Height = 440;
         StartPosition = FormStartPosition.CenterScreen;

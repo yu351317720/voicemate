@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 
@@ -19,11 +20,15 @@ enum VMProtocol {
     static func key(_ k: String) -> String { json(["t": "key", "key": k]) }
     static func mouseRel(_ dx: Int, _ dy: Int) -> String { json(["t": "mouse_rel", "dx": dx, "dy": dy]) }
     static func click(_ btn: String, _ action: String) -> String { json(["t": "click", "btn": btn, "action": action]) }
+    /// 锁定按键心跳：只续约电脑端防卡键计时，不注入输入。
+    static func clickHold(_ btn: String) -> String { json(["t": "click_hold", "btn": btn]) }
     static func scroll(_ dy: Int) -> String { json(["t": "scroll", "dy": dy]) }
     static func clear() -> String { json(["t": "clear"]) }
     static func listWindows() -> String { json(["t": "list_windows"]) }
     static func activateWin(_ hwnd: Int64) -> String { json(["t": "activate_win", "hwnd": hwnd]) }
     static func minimizeWin(_ hwnd: Int64) -> String { json(["t": "minimize_win", "hwnd": hwnd]) }
+    /// 关闭指定窗口（卡片左滑露出红色关闭标记后点击；电脑端 WM_CLOSE 礼貌关闭）。
+    static func closeWin(_ hwnd: Int64) -> String { json(["t": "close_win", "hwnd": hwnd]) }
 }
 
 /// 电脑端活动窗口列表项。
@@ -51,6 +56,9 @@ final class VoiceMateClient: NSObject, ObservableObject, URLSessionWebSocketDele
     @Published var windows: [WinItem] = []
     /// 电脑端当前前台窗口 hwnd：卡片"当前"高亮 + 再按=最小化判定。
     @Published var foregroundHwnd: Int64 = 0
+    /// 锁定（点亮）中的鼠标键："left"/"middle"/"right"，nil = 无。切换菜单不丢失。
+    @Published var heldButton: String? = nil
+    private var holdTimer: Timer?
 
     private let session: URLSession
     private var task: URLSessionWebSocketTask?
@@ -183,15 +191,51 @@ final class VoiceMateClient: NSObject, ObservableObject, URLSessionWebSocketDele
     func listWindows() { send(VMProtocol.listWindows()) }
     func activateWin(_ h: Int64) { send(VMProtocol.activateWin(h)) }
     func minimizeWin(_ h: Int64) { send(VMProtocol.minimizeWin(h)) }
+    func closeWin(_ h: Int64) { send(VMProtocol.closeWin(h)) }
     func sendMouseRel(_ dx: Int, _ dy: Int) { send(VMProtocol.mouseRel(dx, dy)) }
     func click(_ btn: String) { send(VMProtocol.click(btn, "down")); send(VMProtocol.click(btn, "up")) }
     func clickAction(_ btn: String, _ action: String) { send(VMProtocol.click(btn, action)) }
     func scroll(_ dy: Int) { send(VMProtocol.scroll(dy)) }
 
+    /// 三键锁定：点一下 = 按下并点亮（每 2s 发 click_hold 心跳，防电脑端 5s 防卡键误释放）；
+    /// 再点同一键 = 抬起熄灭；点亮期间触控板滑动 = 拖拽(左)/滚动(中)/框选(右)。
+    func toggleLatch(_ btn: String) {
+        let cur = heldButton
+        if cur == btn {
+            clickAction(btn, "up")
+            heldButton = nil
+            stopHoldHeartbeat()
+        } else {
+            if let cur { clickAction(cur, "up") }
+            clickAction(btn, "down")
+            heldButton = btn
+            startHoldHeartbeat(btn)
+        }
+    }
+
+    private func startHoldHeartbeat(_ btn: String) {
+        stopHoldHeartbeat()
+        holdTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            self?.send(VMProtocol.clickHold(btn))
+        }
+    }
+
+    private func stopHoldHeartbeat() {
+        holdTimer?.invalidate()
+        holdTimer = nil
+    }
+
+    /// 断开/断线时熄灭锁定态（电脑端会在会话心跳里自动补 up）。
+    private func clearHeld() {
+        stopHoldHeartbeat()
+        heldButton = nil
+    }
+
     func disconnect() {
         intentional = true
         task?.cancel(with: .normalClosure, reason: nil)
         task = nil
+        clearHeld()
         state = .disconnected
     }
 
@@ -202,6 +246,7 @@ final class VoiceMateClient: NSObject, ObservableObject, URLSessionWebSocketDele
                     didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
         guard webSocketTask === task else { return }
         pendingTask = nil
+        clearHeld()
         state = .disconnected
         scheduleReconnect()
     }
@@ -211,6 +256,17 @@ final class VoiceMateClient: NSObject, ObservableObject, URLSessionWebSocketDele
 final class AppModel: ObservableObject {
     let client = VoiceMateClient()
     @Published var tab = 0
+    /// 程序控制页选中的窗口 hwnd（0 = 无选中；切换菜单不丢失，断线时清除）。
+    @Published var selectedHwnd: Int64 = 0
+    private var cancellables = Set<AnyCancellable>()
+
+    init() {
+        // 客户端任何 @Published 变化（连接态/光标/锁定键/窗口列表）转发给 AppModel，
+        // 视图只观察 AppModel 即可全量刷新。
+        client.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+    }
 }
 
 @main

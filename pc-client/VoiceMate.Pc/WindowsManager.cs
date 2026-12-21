@@ -80,6 +80,17 @@ public static class WindowsManager
         return true;
     }
 
+    /// <summary>
+    /// 礼貌关闭指定窗口：PostMessage WM_CLOSE（不阻塞、不强制杀进程；
+    /// 有未保存内容的应用会自己弹保存提示，由用户在电脑上决定）。
+    /// </summary>
+    public static bool Close(long hwnd)
+    {
+        var h = (IntPtr)hwnd;
+        if (h == IntPtr.Zero || !NativeInput.IsWindow(h)) return false;
+        return NativeInput.PostMessage(h, NativeInput.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+    }
+
     /// <summary>当前前台窗口 hwnd（手机端"再按一次=最小化"与高亮判定用）。</summary>
     public static long ForegroundHwnd() => NativeInput.GetForegroundWindow().ToInt64();
 }

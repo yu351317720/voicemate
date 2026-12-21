@@ -169,6 +169,7 @@ public class DeviceSession
                     var dx = (int)GetDouble(root, "dx", 0);
                     var dy = (int)GetDouble(root, "dy", 0);
                     InputInjector.MoveRelative(dx, dy);
+                    InputInjector.RefreshPendingDowns(); // 锁定键/拖拽期间仍有移动 = down 是有意的
                     break;
                 }
                 case "click":
@@ -179,10 +180,18 @@ public class DeviceSession
                     InputInjector.Click(btn ?? "left", action ?? "down");
                     break;
                 }
+                case "click_hold":
+                {
+                    // 锁定按键心跳：只刷新防卡键计时，不注入任何输入
+                    var btn = root.TryGetProperty("btn", out var h) ? h.GetString() : "left";
+                    InputInjector.TouchPendingDown(btn ?? "left");
+                    break;
+                }
                 case "scroll":
                 {
                     var dy = (int)GetDouble(root, "dy", -120);
                     InputInjector.Scroll(dy);
+                    InputInjector.RefreshPendingDowns(); // 中键锁定滚动时同样视为活跃
                     break;
                 }
                 case "inject_mode":
@@ -222,6 +231,15 @@ public class DeviceSession
                     var ok = WindowsManager.Minimize((long)hwnd);
                     Log.Write($"minimize_win hwnd={hwnd} ok={ok}");
                     SendJson(new { t = ok ? "minimized" : "activate_fail", hwnd });
+                    break;
+                }
+                case "close_win":
+                {
+                    // 礼貌关闭：PostMessage WM_CLOSE；有未保存内容的应用会自己弹保存提示
+                    var hwnd = GetDouble(root, "hwnd", 0);
+                    var ok = hwnd != 0 && WindowsManager.Close((long)hwnd);
+                    Log.Write($"close_win hwnd={hwnd} ok={ok}");
+                    SendJson(new { t = ok ? "closed" : "close_fail", hwnd });
                     break;
                 }
                 case "activate_win":
