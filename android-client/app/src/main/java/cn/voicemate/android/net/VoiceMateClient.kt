@@ -19,12 +19,24 @@ import java.util.concurrent.TimeUnit
 /** 电脑端活动窗口列表项。 */
 data class WinItem(val hwnd: Long, val title: String, val proc: String)
 
+/** 连接方式：局域网直连 / 中继 / 公网（内网穿透，如 cpolar）。 */
+enum class ConnVia { Lan, Relay, Public }
+
 sealed class ConnState {
     data object Disconnected : ConnState()
     data class Connecting(val url: String) : ConnState()
-    data class Connected(val pcName: String, val viaRelay: Boolean) : ConnState()
+    data class Connected(val pcName: String, val via: ConnVia) : ConnState()
     /** reason == "need_pin" 表示没有可用令牌，UI 应弹出配对码输入。 */
     data class Failed(val reason: String) : ConnState()
+}
+
+/** 依据连接 URL 判定方式：/room/ = 中继；wss:// 或非 IP 域名 = 公网；其余（IP 直连）= 局域网。 */
+fun connVia(url: String): ConnVia {
+    if (url.contains("/room/")) return ConnVia.Relay
+    if (url.startsWith("wss://", ignoreCase = true)) return ConnVia.Public
+    val host = url.substringAfter("://").substringBefore(":").substringBefore("/")
+    val isIp = host.isNotEmpty() && host.all { it.isDigit() || it == '.' }
+    return if (isIp) ConnVia.Lan else ConnVia.Public
 }
 
 /**
@@ -109,7 +121,7 @@ class VoiceMateClient(private val context: Context) {
                         obj.optString("token").takeIf { it.isNotEmpty() }?.let { saveToken(url, it) }
                         state.value = ConnState.Connected(
                             pcName = obj.optString("pcName"),
-                            viaRelay = url.contains("/room/"),
+                            via = connVia(url),
                         )
                     }
                     "auth_fail" -> {

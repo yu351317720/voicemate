@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.voicemate.android.AppModel
 import cn.voicemate.android.net.ConnState
+import cn.voicemate.android.net.ConnVia
 import cn.voicemate.android.net.WinItem
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -73,7 +74,12 @@ fun ProgramScreen(model: AppModel, modifier: Modifier = Modifier) {
     var flash by remember { mutableStateOf(false) }
 
     val pcName = (state as? ConnState.Connected)?.pcName ?: ""
-    val viaRelay = (state as? ConnState.Connected)?.viaRelay == true
+    val viaLabel = when ((state as? ConnState.Connected)?.via) {
+        ConnVia.Relay -> "中继"
+        ConnVia.Public -> "公网"
+        ConnVia.Lan -> "局域网"
+        null -> "局域网"
+    }
 
     // 进入页面自动列出电脑窗口；断线时清除选中态
     LaunchedEffect(Unit) { model.client.listWindows() }
@@ -89,7 +95,7 @@ fun ProgramScreen(model: AppModel, modifier: Modifier = Modifier) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "● 已连接 · $pcName" + if (viaRelay) "（中继）" else "（局域网）",
+                "● 已连接 · $pcName（$viaLabel）",
                 color = Color(0xFF059669), fontSize = 13.sp,
                 modifier = Modifier
                     .background(Color(0xFFECFDF5), RoundedCornerShape(999.dp))

@@ -74,10 +74,14 @@ public class AppConfig
         return fresh;
     }
 
+    /// <summary>配置落盘后通知（面板 / 公网窗口据此同步刷新）。</summary>
+    public event Action? Changed;
+
     public void Save()
     {
         File.WriteAllText(ConfigPath,
             JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+        Changed?.Invoke();
     }
 
     /// <summary>签发一个新的设备令牌（配对成功时调用）。</summary>
