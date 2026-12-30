@@ -11,6 +11,7 @@ public class TrayController : IDisposable
     private readonly ContextMenuStrip _menu;
     private readonly ToolStripMenuItem _statusItem;
     private StatusForm? _form;
+    private PublicForm? _publicForm;
 
     public TrayController(VoiceMateApp app)
     {
@@ -19,12 +20,14 @@ public class TrayController : IDisposable
         _menu = new ContextMenuStrip();
         _statusItem = new ToolStripMenuItem { Enabled = false };
         var panelItem = new ToolStripMenuItem("连接面板…", null, (_, __) => ShowForm());
+        var publicItem = new ToolStripMenuItem("公网访问（跨网络）…", null, (_, __) => ShowPublicForm());
         var regenItem = new ToolStripMenuItem("重新生成配对码", null, (_, __) => RegeneratePin());
         var copyItem = new ToolStripMenuItem("复制局域网地址", null, (_, __) => CopyAddress());
         var exitItem = new ToolStripMenuItem("退出", null, (_, __) => _app.ExitApp());
         _menu.Items.Add(_statusItem);
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(panelItem);
+        _menu.Items.Add(publicItem);
         _menu.Items.Add(regenItem);
         _menu.Items.Add(copyItem);
         _menu.Items.Add(new ToolStripSeparator());
@@ -76,6 +79,18 @@ public class TrayController : IDisposable
     /// <summary>--panel：启动时立即显示连接面板（验证/调试用）。</summary>
     public void ShowPanelNow() => ShowForm();
 
+    /// <summary>公网访问设置窗口（跨网络直连 + 公网二维码）。</summary>
+    public void ShowPublicForm()
+    {
+        if (_publicForm == null || _publicForm.IsDisposed)
+        {
+            _publicForm = new PublicForm(_app.Cfg);
+            _publicForm.FormClosed += (_, __) => _publicForm = null;
+        }
+        _publicForm.Show();
+        _publicForm.Activate();
+    }
+
     private void ShowForm()
     {
         if (_form == null || _form.IsDisposed)
@@ -93,6 +108,7 @@ public class TrayController : IDisposable
         _icon.Visible = false;
         _icon.Dispose();
         _form?.Dispose();
+        _publicForm?.Dispose();
     }
 }
 

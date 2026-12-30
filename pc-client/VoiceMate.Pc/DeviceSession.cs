@@ -88,8 +88,30 @@ public class DeviceSession
         catch { return null; }
     }
 
+    /// <summary>按远端 IP 记录鉴权失败次数，防止公网暴露时被暴力猜码。</summary>
+    private static readonly Dictionary<string, (int Fails, DateTime First)> AuthFails = new();
+    private const int MaxAuthFails = 5;
+    private static readonly TimeSpan AuthLockWindow = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan AuthLockDuration = TimeSpan.FromSeconds(60);
+
     private bool TryAuthenticate(string raw)
     {
+        // 公网暴露时同一 IP 连续失败过多 → 临时锁定
+        lock (AuthFails)
+        {
+            if (AuthFails.TryGetValue(Remote, out var rec))
+            {
+                var waited = DateTime.UtcNow - rec.First;
+                if (rec.Fails >= MaxAuthFails && waited < AuthLockWindow + AuthLockDuration)
+                {
+                    var left = (int)(AuthLockWindow + AuthLockDuration - waited).TotalSeconds;
+                    SendJson(new { t = "auth_fail", reason = "too_many_attempts", retryAfter = left });
+                    return false;
+                }
+                if (waited >= AuthLockWindow) AuthFails.Remove(Remote); // 窗口过期，重新计数
+            }
+        }
+
         JsonDocument doc;
         try { doc = JsonDocument.Parse(raw); }
         catch { SendJson(new { t = "auth_fail", reason = "bad_json" }); return false; }
@@ -102,24 +124,47 @@ public class DeviceSession
                 if (root.TryGetProperty("token", out var tokenEl) &&
                     _cfg.Tokens.Contains(tokenEl.GetString() ?? ""))
                 {
+                    ClearAuthFails();
                     DeviceName = "paired-device";
                     SendJson(new { t = "auth_ok", token = tokenEl.GetString(), pcName = Environment.MachineName });
                     return true;
                 }
-                if (root.TryGetProperty("pin", out var pinEl) &&
-                    pinEl.GetString() == _cfg.Pin)
+                var given = root.TryGetProperty("pin", out var pinEl) ? pinEl.GetString() ?? "" : "";
+                // 接受 4 位 PIN；公网模式下同时接受 8 位强码
+                var ok = given == _cfg.Pin ||
+                         (_cfg.PublicMode && !string.IsNullOrEmpty(_cfg.StrongPin) && given == _cfg.StrongPin);
+                if (ok)
                 {
+                    ClearAuthFails();
                     var newToken = _cfg.IssueToken();
                     DeviceName = "new-pairing";
                     SendJson(new { t = "auth_ok", token = newToken, pcName = Environment.MachineName });
                     return true;
                 }
+                RecordAuthFail();
                 SendJson(new { t = "auth_fail", reason = root.TryGetProperty("token", out _) ? "unknown_token" : "pin_mismatch" });
                 return false;
             }
             SendJson(new { t = "auth_fail", reason = "expected_auth_first" });
             return false;
         }
+    }
+
+    private void RecordAuthFail()
+    {
+        lock (AuthFails)
+        {
+            var now = DateTime.UtcNow;
+            if (AuthFails.TryGetValue(Remote, out var rec) && now - rec.First < AuthLockWindow)
+                AuthFails[Remote] = (rec.Fails + 1, rec.First);
+            else
+                AuthFails[Remote] = (1, now);
+        }
+    }
+
+    private void ClearAuthFails()
+    {
+        lock (AuthFails) AuthFails.Remove(Remote);
     }
 
     private void Dispatch(string raw)

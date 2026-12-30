@@ -210,7 +210,9 @@ struct ConnectView: View {
         model.client.connect(url: "ws://\(relayHost)/room/\(code)?role=phone", pin: code)
     }
 
-    /// 扫码结果：voicemate://host:port/voicemate?pin=xxxx → 自动填地址并（带 PIN 时）直接配对连接。
+    /// 扫码结果：
+    /// - 旧格式：voicemate://192.168.0.100:8765/voicemate?pin=9221
+    /// - 公网格式：voicemate://wss://abc.cpolar.top/voicemate?pin=K7M2A3F9
     private func onScan(_ content: String) {
         let s = content.trimmingCharacters(in: .whitespaces)
         guard s.hasPrefix("voicemate://") else { return }
@@ -220,13 +222,27 @@ struct ConnectView: View {
             qrPin = String(rest[rest.index(after: q.lowerBound)...])
             rest = String(rest[..<q.lowerBound])
         }
+        let p = qrPin?.hasPrefix("pin=") == true ? String(qrPin!.dropFirst(4)) : nil
+
+        // 完整 URL（含 ws:// 或 wss://）→ 公网/内网穿透场景，直接使用
+        if rest.hasPrefix("ws://") || rest.hasPrefix("wss://") {
+            let url = rest.hasSuffix("/voicemate") ? rest : rest + "/voicemate"
+            let hostPart = url.substringAfter("://").components(separatedBy: "/").first ?? ""
+            host = hostPart.components(separatedBy: ":").first ?? hostPart
+            port = hostPart.contains(":") ? String(hostPart.split(separator: ":")[1]) : "443"
+            UserDefaults.standard.set(host, forKey: "last_host")
+            UserDefaults.standard.set(port, forKey: "last_port")
+            model.client.connect(url: url, pin: p)
+            return
+        }
+
+        // 旧格式：host:port[/path]
         let hostPort = rest.split(separator: "/").first ?? Substring(rest)
         guard let colon = hostPort.lastIndex(of: ":") else { return }
         host = String(hostPort[..<colon])
         port = String(hostPort[hostPort.index(after: colon)...])
         UserDefaults.standard.set(host, forKey: "last_host")
         UserDefaults.standard.set(port, forKey: "last_port")
-        let p = qrPin?.hasPrefix("pin=") == true ? String(qrPin!.dropFirst(4)) : nil
         model.client.connect(url: "ws://\(host):\(port)/voicemate", pin: p)
     }
 }
