@@ -63,7 +63,13 @@ public class PublicForm : Form
             Text = cfg.PublicUrl,
             Font = new Font("Segoe UI", 9.5F),
         };
-        _urlBox.TextChanged += (_, __) => { cfg.PublicUrl = _urlBox.Text.Trim(); SaveAndRefresh(); };
+        _urlBox.TextChanged += (_, __) =>
+        {
+            cfg.PublicUrl = _urlBox.Text.Trim();
+            // 填了公网地址就自动启用公网模式（改用 8 位强码，公网抗爆破）
+            if (cfg.PublicUrl.Length > 0 && !cfg.PublicMode) cfg.PublicMode = true;
+            SaveAndRefresh();
+        };
 
         _codeLabel = new Label
         {
@@ -149,6 +155,17 @@ public class PublicForm : Form
         Controls.Add(bottom);
         Controls.Add(top);
 
+        _cfg.Changed += OnCfgChanged;
+        RefreshAll();
+    }
+
+    /// <summary>配置在别处被改（如连接面板粘贴了新公网地址）→ 同步输入框并重绘。</summary>
+    private void OnCfgChanged()
+    {
+        if (IsDisposed) return;
+        if (InvokeRequired) { try { BeginInvoke(OnCfgChanged); } catch { } return; }
+        var url = (_cfg.PublicUrl ?? "").Trim();
+        if (_urlBox.Text != url) _urlBox.Text = url;
         RefreshAll();
     }
 
@@ -156,6 +173,12 @@ public class PublicForm : Form
     {
         _cfg.Save();
         RefreshAll();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _cfg.Changed -= OnCfgChanged;
+        base.Dispose(disposing);
     }
 
     private void RefreshAll()

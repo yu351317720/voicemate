@@ -112,39 +112,137 @@ public class TrayController : IDisposable
     }
 }
 
-/// <summary>连接面板：监听地址、配对码、已连设备、实时日志。</summary>
+/// <summary>
+/// 连接面板：监听地址、配对码、已连设备、实时日志，
+/// 以及并排的两张二维码 —— ① 局域网地址，② 公网地址（可在输入框里改，改完自动重绘）。
+/// </summary>
 public class StatusForm : Form
 {
+    private const int QrBox = 176;          // 二维码显示尺寸
+    private const int QrRender = 352;       // 编码分辨率（2x，缩放后更清晰）
+    private const int CardWidth = 350;
+    private const int Card2X = 378;         // 第二张卡片的横坐标
+    private const int QrY = 58;
+    private const int CapY = 240;
+
     private readonly VoiceMateApp _app;
     private readonly Label _addrLabel;
     private readonly Label _devLabel;
     private readonly Label _pinLabel;
     private readonly TextBox _logBox;
-    private readonly PictureBox _qrPic;
-    private readonly Label _qrCaption;
-    private string _lastQrContent = "";
+
+    // ① 局域网二维码
+    private readonly PictureBox _lanQr;
+    private string _lastLanQr = "";
+
+    // ② 公网二维码（地址可改）
+    private readonly TextBox _pubUrlBox;
+    private readonly PictureBox _pubQr;
+    private readonly Label _pubHint;
+    private string _lastPubQr = "";
 
     public StatusForm(VoiceMateApp app)
     {
         _app = app;
         Text = "VoiceMate · 连接面板";
         Icon = AppIcon.Load();
-        Width = 560;
-        Height = 440;
+        ClientSize = new Size(760, 620);
         StartPosition = FormStartPosition.CenterScreen;
         ShowInTaskbar = false;
         MinimizeBox = false;
         MaximizeBox = false;
         FormBorderStyle = FormBorderStyle.FixedSingle;
 
+        // ---- 顶部：监听地址 / 已连设备 / 配对码 ----
         var top = new Panel { Dock = DockStyle.Top, Height = 92, Padding = new Padding(14, 10, 14, 6) };
         _addrLabel = new Label { AutoSize = true, Location = new Point(14, 10), Font = new Font("Segoe UI", 9.5F) };
         _devLabel = new Label { AutoSize = true, Location = new Point(14, 34), Font = new Font("Segoe UI", 9F), ForeColor = Color.Gray };
-        _pinLabel = new Label { AutoSize = true, Location = new Point(14, 54), Font = new Font("Segoe UI", 15F, FontStyle.Bold), ForeColor = Color.FromArgb(29, 78, 216) };
-        top.Controls.Add(_addrLabel);
-        top.Controls.Add(_devLabel);
-        top.Controls.Add(_pinLabel);
+        _pinLabel = new Label { AutoSize = true, Location = new Point(14, 54), Font = new Font("Segoe UI", 12F, FontStyle.Bold), ForeColor = Color.FromArgb(29, 78, 216) };
+        top.Controls.AddRange(new Control[] { _addrLabel, _devLabel, _pinLabel });
 
+        // ---- 中部：两张并排的二维码 ----
+        var qrArea = new Panel { Dock = DockStyle.Bottom, Height = 292, Padding = new Padding(12, 8, 12, 8) };
+
+        var lanTitle = new Label
+        {
+            AutoSize = true,
+            Location = new Point(12, 6),
+            Text = "① 局域网 · 同一 Wi-Fi",
+            Font = new Font("Segoe UI", 10F, FontStyle.Bold),
+            ForeColor = Color.FromArgb(29, 78, 216),
+        };
+        var lanHint = new Label
+        {
+            AutoSize = true,
+            Location = new Point(12, 32),
+            Text = "手机和电脑连同一个网络时扫这张",
+            Font = new Font("Segoe UI", 8.5F),
+            ForeColor = Color.FromArgb(100, 116, 139),
+        };
+        _lanQr = new PictureBox
+        {
+            SizeMode = PictureBoxSizeMode.Zoom,
+            Location = new Point(12 + (CardWidth - QrBox) / 2, QrY),
+            Size = new Size(QrBox, QrBox),
+        };
+        var lanCap = new Label
+        {
+            AutoSize = false,
+            Location = new Point(12, CapY),
+            Size = new Size(CardWidth, 44),
+            Font = new Font("Segoe UI", 8.5F),
+            ForeColor = Color.FromArgb(100, 116, 139),
+            Text = "扫码自动填入电脑地址与配对码，一键连接。",
+        };
+
+        var pubTitle = new Label
+        {
+            AutoSize = true,
+            Location = new Point(Card2X, 6),
+            Text = "② 公网 · 跨网络",
+            Font = new Font("Segoe UI", 10F, FontStyle.Bold),
+            ForeColor = Color.FromArgb(16, 122, 82),
+        };
+        _pubUrlBox = new TextBox
+        {
+            Location = new Point(Card2X, 32),
+            Width = CardWidth,
+            Font = new Font("Segoe UI", 9.5F),
+        };
+        _pubUrlBox.TextChanged += (_, __) => OnPublicUrlChanged();
+        _pubQr = new PictureBox
+        {
+            SizeMode = PictureBoxSizeMode.Zoom,
+            Location = new Point(Card2X + (CardWidth - QrBox) / 2, QrY),
+            Size = new Size(QrBox, QrBox),
+        };
+        _pubHint = new Label
+        {
+            Location = _pubQr.Location,
+            Size = new Size(QrBox, QrBox),
+            TextAlign = ContentAlignment.MiddleCenter,
+            Font = new Font("Segoe UI", 9F),
+            ForeColor = Color.FromArgb(148, 163, 184),
+            BackColor = Color.FromArgb(241, 245, 249),
+            Text = "在上方粘贴公网地址\n这里生成二维码",
+        };
+        var pubCap = new Label
+        {
+            AutoSize = false,
+            Location = new Point(Card2X, CapY),
+            Size = new Size(CardWidth, 44),
+            Font = new Font("Segoe UI", 8.5F),
+            ForeColor = Color.FromArgb(100, 116, 139),
+            Text = "手机在其它网络时扫这张。cpolar 域名变了？把新地址粘到上面，二维码自动更新。",
+        };
+
+        qrArea.Controls.AddRange(new Control[]
+        {
+            lanTitle, lanHint, _lanQr, lanCap,
+            pubTitle, _pubUrlBox, _pubQr, _pubHint, pubCap,
+        });
+
+        // ---- 底部：实时日志 ----
         _logBox = new TextBox
         {
             Multiline = true,
@@ -155,30 +253,14 @@ public class StatusForm : Form
             Font = new Font("Consolas", 9F),
         };
 
-        // 底部：扫码连接二维码直接内嵌在面板里（不再弹窗），日志区域相应缩小
-        var qrPanel = new Panel { Dock = DockStyle.Bottom, Height = 192 };
-        _qrPic = new PictureBox
-        {
-            SizeMode = PictureBoxSizeMode.Zoom,
-            Location = new Point(16, 12),
-            Size = new Size(164, 164),
-        };
-        _qrCaption = new Label
-        {
-            AutoSize = false,
-            Location = new Point(198, 14),
-            Size = new Size(338, 164),
-            Font = new Font("Segoe UI", 9F),
-            ForeColor = Color.FromArgb(100, 116, 139),
-        };
-        qrPanel.Controls.Add(_qrPic);
-        qrPanel.Controls.Add(_qrCaption);
-
+        // Dock 顺序：先加 Fill，再加 Bottom，最后加 Top（WinForms 后加的先显示）
         Controls.Add(_logBox);
-        Controls.Add(qrPanel);
+        Controls.Add(qrArea);
         Controls.Add(top);
 
+        _pubUrlBox.Text = _app.Cfg.PublicUrl ?? "";
         RefreshInfo();
+        _app.Cfg.Changed += RefreshInfo;
         _app.Server.StateChanged += RefreshInfo;
         Log.Line += line =>
         {
@@ -188,10 +270,20 @@ public class StatusForm : Form
         };
     }
 
+    /// <summary>公网地址被修改：落盘 + 自动启用公网模式（改用 8 位强码，公网抗爆破）。</summary>
+    private void OnPublicUrlChanged()
+    {
+        var url = _pubUrlBox.Text.Trim();
+        _app.Cfg.PublicUrl = url;
+        if (url.Length > 0 && !_app.Cfg.PublicMode) _app.Cfg.PublicMode = true;
+        _app.Cfg.Save();   // 触发 Changed → RefreshInfo 重绘二维码
+    }
+
     public void RefreshInfo()
     {
         if (IsDisposed) return;
-        _addrLabel.Text = "监听：" + _app.Server.ListenUrl + "　→　" + $"ws://{NetInfo.LanIp()}:{_app.Cfg.Port}/voicemate";
+        var cfg = _app.Cfg;
+        _addrLabel.Text = "监听：" + _app.Server.ListenUrl + "　→　" + $"ws://{NetInfo.LanIp()}:{cfg.Port}/voicemate";
         var sessions = _app.Server.Sessions.Where(s => s.Authenticated).ToList();
         _devLabel.Text = sessions.Count == 0
             ? "已连接设备：无"
@@ -201,18 +293,36 @@ public class StatusForm : Form
             : _app.Relay.Connected
                 ? $"中继：已连接 · 验证码 {_app.Relay.RoomCode}（手机验证码模式填这个）"
                 : "中继：连接中…";
-        _pinLabel.Text = "配对码 " + _app.Cfg.Pin + "　" + relayText;
+        var strongText = cfg.PublicMode && !string.IsNullOrEmpty(cfg.StrongPin)
+            ? "　公网强码 " + cfg.StrongPin
+            : "";
+        _pinLabel.Text = "配对码 " + cfg.Pin + strongText + "　" + relayText;
 
-        // 地址/端口/配对码变化时重绘二维码（内容不变则复用，避免频繁编码）
-        var qrContent = NetInfo.BuildQrContent(_app.Cfg);
-        if (qrContent != _lastQrContent)
+        // ① 局域网二维码：地址/端口/配对码变化时重绘（内容不变则复用）
+        var lanContent = NetInfo.BuildQrContent(cfg);
+        if (lanContent != _lastLanQr)
         {
-            _lastQrContent = qrContent;
-            var old = _qrPic.Image;
-            _qrPic.Image = QrForm.RenderQr(qrContent, 328);
+            _lastLanQr = lanContent;
+            var old = _lanQr.Image;
+            _lanQr.Image = QrForm.RenderQr(lanContent, QrRender);
             old?.Dispose();
-            _qrCaption.Text =
-                "📱 扫码连接\n用手机端语音伴侣扫描左侧二维码：\n自动填入电脑地址与配对码，一键连接。\n\n" + qrContent;
+        }
+
+        // ② 公网二维码：外部（公网访问窗口）改了地址也同步过来
+        var url = (cfg.PublicUrl ?? "").Trim();
+        if (_pubUrlBox.Text != url) _pubUrlBox.Text = url;
+        _pubQr.Visible = url.Length > 0;
+        _pubHint.Visible = url.Length == 0;
+        if (url.Length > 0)
+        {
+            var pubContent = NetInfo.BuildPublicQrContent(cfg);
+            if (pubContent != _lastPubQr)
+            {
+                _lastPubQr = pubContent;
+                var old = _pubQr.Image;
+                _pubQr.Image = QrForm.RenderQr(pubContent, QrRender);
+                old?.Dispose();
+            }
         }
     }
 

@@ -91,15 +91,15 @@ fun ConnectScreen(model: AppModel) {
         val target = m.groupValues[1]           // host:port/path 或 wss://host/path
         val qrPin = m.groupValues[2]
 
-        // 完整 URL（含 scheme）→ 直接使用
+        // 完整 URL（含 scheme）→ 直接使用；保存时保留 scheme，重连才不会把 wss 降成 ws
         if (target.startsWith("ws://", true) || target.startsWith("wss://", true)) {
             val wsUrl = if (target.endsWith("/voicemate")) target else "$target/voicemate"
             val savedHost = wsUrl.substringAfter("://").substringBefore("/")
-            model.prefs.edit().putString("last_host", savedHost)
-                .putString("last_port", savedHost.substringAfter(':', "8765").takeIf { ':' in savedHost } ?: "443")
-                .apply()
-            host = savedHost
-            port = savedHost.substringAfter(':', "8765").takeIf { ':' in savedHost } ?: "443"
+            val withScheme = if (wsUrl.endsWith("/voicemate")) wsUrl.removeSuffix("/voicemate") else wsUrl
+            val savedPort = savedHost.substringAfter(':', "8765").takeIf { ':' in savedHost } ?: "443"
+            model.prefs.edit().putString("last_host", withScheme).putString("last_port", savedPort).apply()
+            host = withScheme
+            port = savedPort
             if (qrPin.isNotEmpty()) startConnect(wsUrl, qrPin) else startConnect(wsUrl, null)
             return
         }
