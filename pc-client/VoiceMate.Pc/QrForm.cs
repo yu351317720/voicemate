@@ -40,6 +40,29 @@ public static class NetInfo
     /// <summary>二维码内容：voicemate://host:port/voicemate?pin=xxxx（扫后自动填地址+配对码）。</summary>
     public static string BuildQrContent(AppConfig cfg)
         => $"voicemate://{LanIp()}:{cfg.Port}/voicemate?pin={cfg.Pin}";
+
+    /// <summary>
+    /// 公网二维码内容：voicemate://wss://公网域名/voicemate?pin=强码
+    /// （cpolar 这类内网穿透的公网侧是 HTTPS，故用 wss://；电脑端本地仍是明文 HTTP，无需 TLS）。
+    /// </summary>
+    public static string BuildPublicQrContent(AppConfig cfg)
+    {
+        var url = (cfg.PublicUrl ?? "").Trim().TrimEnd('/');
+        if (url.Length == 0) return BuildQrContent(cfg);
+        string hostPart;
+        if (url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            hostPart = "wss://" + url["https://".Length..];
+        else if (url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            hostPart = "ws://" + url["http://".Length..];
+        else if (url.StartsWith("ws://", StringComparison.OrdinalIgnoreCase) ||
+                 url.StartsWith("wss://", StringComparison.OrdinalIgnoreCase))
+            hostPart = url;
+        else
+            hostPart = "wss://" + url;
+        // 公网模式下确保强码已生成（老配置文件可能没有）
+        if (cfg.PublicMode) cfg.EnsureStrongPin();
+        return $"voicemate://{hostPart}/voicemate?pin={cfg.PublicCode}";
+    }
 }
 
 /// <summary>扫码连接二维码窗口。</summary>

@@ -31,7 +31,7 @@ public class VoiceMateApp : ApplicationContext
     public RelayClient? Relay { get; }
     private readonly CancellationTokenSource _relayCts = new();
 
-    public VoiceMateApp(bool headless, bool showPanel = false)
+    public VoiceMateApp(bool headless, bool showPanel = false, bool showPublic = false)
     {
         _headless = headless;
         Cfg = AppConfig.Load();
@@ -47,6 +47,7 @@ public class VoiceMateApp : ApplicationContext
         {
             _tray = new TrayController(this);
             if (showPanel) _tray.ShowPanelNow();
+            if (showPublic) _tray.ShowPublicForm();
         }
     }
 
@@ -89,7 +90,8 @@ internal static class Program
 
         var headless = args.Contains("--server-only", StringComparer.OrdinalIgnoreCase);
         var showPanel = args.Contains("--panel", StringComparer.OrdinalIgnoreCase);
-        var app = new VoiceMateApp(headless, showPanel);
+        var showPublic = args.Contains("--public", StringComparer.OrdinalIgnoreCase);
+        var app = new VoiceMateApp(headless, showPanel, showPublic);
         if (headless) app.RunHeadlessAsync().GetAwaiter().GetResult();
         else Application.Run(app);
     }

@@ -61,6 +61,7 @@ fun ConnectScreen(model: AppModel) {
         is ConnState.Failed -> when (s.reason) {
             "need_pin" -> "需要配对码"
             "pin_mismatch" -> "配对码错误"
+            "too_many_attempts" -> "配对失败次数过多，请稍后再试"
             "unknown_token" -> "令牌失效，请重新配对"
             else -> "连接失败：${s.reason}"
         }
@@ -78,15 +79,39 @@ fun ConnectScreen(model: AppModel) {
         model.client.connect(url, pin)
     }
 
-    /** 扫码结果：voicemate://host:port/voicemate?pin=xxxx → 自动填地址并（带 PIN 时）直接配对连接。 */
+    /**
+     * 扫码结果：
+     * - 旧格式：voicemate://192.168.0.100:8765/voicemate?pin=9221
+     * - 公网格式：voicemate://wss://abc.cpolar.top/voicemate?pin=K7M2A3F9
+     *   （host 位是完整 URL 时按完整 URL 处理，scheme 为 ws/wss）
+     */
     fun onQrScanned(content: String) {
-        val m = Regex("""^voicemate://([^:/]+):(\d+)(?:/[^?]*)?(?:\?pin=(\d{4}))?$""")
-            .find(content.trim()) ?: return
-        host = m.groupValues[1]
-        port = m.groupValues[2]
-        model.prefs.edit().putString("last_host", host).putString("last_port", port).apply()
-        val url = "ws://$host:$port/voicemate"
-        val qrPin = m.groupValues[3]
+        val text = content.trim()
+        val m = Regex("""^voicemate://([^?]+)(?:\?pin=([A-Za-z0-9]{4,16}))?$""").find(text) ?: return
+        val target = m.groupValues[1]           // host:port/path 或 wss://host/path
+        val qrPin = m.groupValues[2]
+
+        // 完整 URL（含 scheme）→ 直接使用
+        if (target.startsWith("ws://", true) || target.startsWith("wss://", true)) {
+            val wsUrl = if (target.endsWith("/voicemate")) target else "$target/voicemate"
+            val savedHost = wsUrl.substringAfter("://").substringBefore("/")
+            model.prefs.edit().putString("last_host", savedHost)
+                .putString("last_port", savedHost.substringAfter(':', "8765").takeIf { ':' in savedHost } ?: "443")
+                .apply()
+            host = savedHost
+            port = savedHost.substringAfter(':', "8765").takeIf { ':' in savedHost } ?: "443"
+            if (qrPin.isNotEmpty()) startConnect(wsUrl, qrPin) else startConnect(wsUrl, null)
+            return
+        }
+
+        // 旧格式：host:port[/path]
+        val hp = Regex("""^([^:/]+)(?::(\d+))?""").find(target) ?: return
+        val h = hp.groupValues[1]
+        val p = hp.groupValues[2].ifEmpty { port.ifBlank { "8765" } }
+        host = h
+        port = p
+        model.prefs.edit().putString("last_host", h).putString("last_port", p).apply()
+        val url = "ws://$h:$p/voicemate"
         if (qrPin.isNotEmpty()) startConnect(url, qrPin) else startConnect(url, null)
     }
 
@@ -128,27 +153,33 @@ fun ConnectScreen(model: AppModel) {
         if (tab == 0) {
             OutlinedTextField(
                 value = host, onValueChange = { host = it },
-                label = { Text("电脑地址（模拟器填 10.0.2.2）") },
+                label = { Text("电脑地址（模拟器填 10.0.2.2；公网可填 wss://域名）") },
                 singleLine = true, modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(
                 value = port, onValueChange = { port = it },
-                label = { Text("端口") }, singleLine = true,
+                label = { Text("端口（公网 wss 一般填 443）") }, singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(16.dp))
             Button(
                 onClick = {
                     model.prefs.edit().putString("last_host", host).putString("last_port", port).apply()
-                    startConnect("ws://$host:$port/voicemate")
+                    // 地址里带 ws:// 或 wss:// → 按完整 URL 处理（公网 / 内网穿透场景）
+                    val url = if (host.startsWith("ws://", true) || host.startsWith("wss://", true))
+                        (if (host.trimEnd('/').endsWith("/voicemate")) host.trimEnd('/')
+                         else "${host.trimEnd('/')}/voicemate")
+                    else
+                        "ws://$host:$port/voicemate"
+                    startConnect(url)
                 },
                 modifier = Modifier.fillMaxWidth(),
                 enabled = host.isNotBlank() && state !is ConnState.Connecting,
             ) { Text("连接") }
             Spacer(Modifier.height(12.dp))
             Text(
-                "首次连接会要求输入电脑托盘显示的 4 位配对码；之后自动记住该电脑。",
+                "首次连接会要求输入电脑端托盘显示的配对码（局域网 4 位；公网模式为 8 位强码）；之后自动记住该电脑。",
                 fontSize = 12.sp, color = Color(0xFF94A3B8),
             )
         } else {
@@ -200,23 +231,26 @@ fun ConnectScreen(model: AppModel) {
             title = { Text("输入配对码") },
             text = {
                 Column {
-                    Text("在电脑端托盘/连接面板查看 4 位配对码", fontSize = 12.sp, color = Color(0xFF64748B))
+                    Text("在电脑端托盘/连接面板查看配对码（局域网 4 位数字；公网模式为 8 位强码）",
+                        fontSize = 12.sp, color = Color(0xFF64748B))
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = pin,
                         onValueChange = {
-                            pin = it
-                            // 满 4 位自动提交，避免软键盘遮挡确认按钮
-                            if (it.length == 4 && !pinAutoSubmitted) {
+                            // 允许 4 位数字 PIN 或 8 位字母数字强码
+                            val clean = it.filter { c -> c.isLetterOrDigit() }.uppercase().take(16)
+                            pin = clean
+                            // 满 4 位自动提交（局域网 PIN）；强码需点确认
+                            if (clean.length == 4 && !pinAutoSubmitted) {
                                 pinAutoSubmitted = true
                                 showPin = false
-                                model.client.submitPin(it)
-                            } else if (it.length < 4) {
+                                model.client.submitPin(clean)
+                            } else if (clean.length < 4) {
                                 pinAutoSubmitted = false
                             }
                         },
                         singleLine = true, label = { Text("配对码") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
                     )
                 }
             },
